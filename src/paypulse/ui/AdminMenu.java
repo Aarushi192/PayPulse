@@ -41,7 +41,7 @@ public class AdminMenu {
                 System.out.println("\n=== PayPulse: Admin (fraud) ===");
                 System.out.println("1. Flags by priority (highest risk first)");
                 System.out.println("2. Flagged accounts");
-                System.out.println("3. Flags per user (stream + jagged table)");
+                System.out.println("3. Flags per user");
                 System.out.println("4. Top senders");
                 System.out.println("5. Recent alerts");
                 System.out.println("6. Search flags with a filter");
