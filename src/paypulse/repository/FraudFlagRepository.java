@@ -19,7 +19,8 @@ import java.util.Optional;
 /** CRUD and report queries for the fraud_flags table (PreparedStatement + ResultSet). */
 public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
 
-    private static final String COLUMNS = "id, transaction_id, reason, risk_score, flagged_at";
+    private static final String COLUMNS =
+            "f.id, f.transaction_id, t.sender_upi, f.reason, f.risk_score, f.flagged_at";
 
     // ---------------- CRUD ----------------
 
@@ -43,10 +44,45 @@ public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
             }
         }
     }
+    // Save multiple fraud flags using one database transaction.
+    public void saveAll(List<FraudFlag> flags) throws SQLException {
+
+        String sql = "INSERT INTO fraud_flags "
+                + "(transaction_id, reason, risk_score, flagged_at) "
+                + "VALUES (?, ?, ?, ?)";
+
+        try (Connection con = DBConnection.getConnection()) {
+
+            con.setAutoCommit(false);
+
+            try (PreparedStatement ps = con.prepareStatement(sql)) {
+
+                for (FraudFlag flag : flags) {
+
+                    ps.setInt(1, flag.getTransactionId());
+                    ps.setString(2, flag.getReason());
+                    ps.setInt(3, flag.getRiskScore());
+                    ps.setTimestamp(4, Timestamp.valueOf(flag.getFlaggedAt()));
+
+                    ps.addBatch();
+                }
+
+                ps.executeBatch();
+                con.commit();
+
+            } catch (SQLException e) {
+
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
 
     @Override
     public Optional<FraudFlag> findById(Integer id) throws SQLException {
-        String sql = "SELECT " + COLUMNS + " FROM fraud_flags WHERE id = ?";
+        String sql = "SELECT " + COLUMNS +
+                " FROM fraud_flags f JOIN transactions t ON f.transaction_id = t.id WHERE f.id = ?";
         try (Connection con = DBConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql)) {
             ps.setInt(1, id);
@@ -58,7 +94,9 @@ public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
 
     @Override
     public List<FraudFlag> findAll() throws SQLException {
-        String sql = "SELECT " + COLUMNS + " FROM fraud_flags ORDER BY risk_score DESC, id";
+        String sql = "SELECT " + COLUMNS +
+                " FROM fraud_flags f JOIN transactions t ON f.transaction_id = t.id " +
+                " ORDER BY f.risk_score DESC, f.id";
         List<FraudFlag> list = new ArrayList<>();
         try (Connection con = DBConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql);
@@ -106,8 +144,10 @@ public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
 
     /** Flags between two date-times (the two ? are the date-range parameters). */
     public List<FraudFlag> findBetween(LocalDateTime from, LocalDateTime to) throws SQLException {
-        String sql = "SELECT " + COLUMNS + " FROM fraud_flags WHERE flagged_at BETWEEN ? AND ? "
-                + "ORDER BY risk_score DESC, id";
+        String sql = "SELECT " + COLUMNS +
+                " FROM fraud_flags f JOIN transactions t ON f.transaction_id = t.id " +
+                " WHERE f.flagged_at BETWEEN ? AND ? " +
+                " ORDER BY f.risk_score DESC, f.id";
         List<FraudFlag> list = new ArrayList<>();
         try (Connection con = DBConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql)) {
@@ -157,7 +197,13 @@ public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
     private FraudFlag mapRow(ResultSet rs) throws SQLException {
         Timestamp ts = rs.getTimestamp("flagged_at");
         LocalDateTime when = ts == null ? LocalDateTime.now() : ts.toLocalDateTime();
-        return new FraudFlag(rs.getInt("id"), rs.getInt("transaction_id"),
-                rs.getString("reason"), rs.getInt("risk_score"), when);
+        return new FraudFlag(
+                rs.getInt("id"),
+                rs.getInt("transaction_id"),
+                rs.getString("sender_upi"),
+                rs.getString("reason"),
+                rs.getInt("risk_score"),
+                when
+        );
     }
 }
