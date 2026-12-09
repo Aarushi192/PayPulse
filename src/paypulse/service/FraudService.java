@@ -127,7 +127,9 @@ public class FraudService {
         List<FraudFlag> newFlags = new ArrayList<>();
         for (NamedRule nr : rules) {
             if (nr.rule.isSuspicious(t)) {
-                FraudFlag flag = new FraudFlag(t.getId(), nr.reason, nr.risk);
+                FraudFlag flag = new FraudFlag(
+                        t.getId(), t.getSenderUpi(), nr.reason, nr.risk
+                );
                 newFlags.add(flag);
                 flagQueue.add(flag);
                 flaggedAccounts.add(t.getSenderUpi());
