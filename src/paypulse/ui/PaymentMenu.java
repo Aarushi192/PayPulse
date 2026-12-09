@@ -282,40 +282,118 @@ public class PaymentMenu {
     }
 
     /** Carries out a payment and keeps a record of the attempt, even when it fails. */
+    /** Carries out a payment and records the attempt. */
     private void execute(Transaction t) {
+
         User receiver = service.getUser(t.getReceiverUpi());
+
         if (receiver == null) {
             System.out.println("No such user: " + t.getReceiverUpi());
             return;
         }
+
         if (receiver == sender) {
             System.out.println("You cannot pay yourself.");
             return;
         }
-        try {
-            t.process(sender, receiver);
+
+        boolean saved = false;
+        String paymentError = null;
+        String databaseError = null;
+
+        // Acquire locks in a consistent order to prevent deadlocks.
+        User first = sender.getUpiId().compareTo(receiver.getUpiId()) < 0
+                ? sender : receiver;
+
+        User second = first == sender ? receiver : sender;
+
+        synchronized (first) {
+            synchronized (second) {
+
+                // Take snapshots before changing balances.
+                double oldSenderBalance = sender.getBalance();
+                double oldSenderDailySpent = sender.getDailySpent();
+                double oldReceiverBalance = receiver.getBalance();
+
+                try {
+                    t.process(sender, receiver);
+
+                } catch (InsufficientBalanceException
+                         | DailyLimitExceededException
+                         | InvalidAmountException e) {
+
+                    paymentError = e.getMessage();
+
+                } catch (IllegalStateException e) {
+
+                    paymentError = e.getMessage();
+                }
+
+                // Save the transaction and balances together.
+                try {
+                    if (service.isMemoryOnly()) {
+                        saved = true;
+                    } else {
+                        txnRepo.savePayment(t, sender, receiver);
+                        saved = true;
+                    }
+
+                } catch (SQLException e) {
+
+                    databaseError = e.getMessage();
+
+                    // Restore Java balances if database saving fails.
+                    sender.setBalance(oldSenderBalance);
+                    sender.setDailySpent(oldSenderDailySpent);
+                    receiver.setBalance(oldReceiverBalance);
+
+                    t.setStatus(
+                            paypulse.model.TransactionStatus.FAILED
+                    );
+                }
+            }
+        }
+
+        // Display success only after database saving succeeds.
+        if (saved && t.getStatus()
+                == paypulse.model.TransactionStatus.SUCCESS) {
+
             spendTable.add(t);
+
             System.out.println("Payment successful.\n");
             System.out.println(ReceiptFormatter.receipt(t));
-        } catch (InsufficientBalanceException | DailyLimitExceededException e) {
-            System.out.println("Payment failed: " + e.getMessage());
-        } catch (InvalidAmountException e) {
-            System.out.println("Invalid amount: " + e.getMessage());
-        } catch (IllegalStateException e) {
-            System.out.println("Database problem: " + e.getMessage());
-        } finally {
-            boolean saved = saveToDatabase(t, receiver);
-            history.record(t);
 
-            if (saved) {
-                FraudHub.report(t);
-            }
+        } else if (databaseError != null) {
 
-            PaymentLog.add(t.getTxnType() + " " + t.getSenderUpi() + " -> " + t.getReceiverUpi()
-                    + " " + t.getStatus());
+            System.out.println(
+                    "Payment failed: Database error: " + databaseError
+            );
+
+        } else {
+
+            System.out.println(
+                    "Payment failed: " +
+                            (paymentError != null ? paymentError : "Unknown error.")
+            );
         }
-    }
 
+        // Preserve transaction history and payment logs.
+        history.record(t);
+
+        // Only report successfully committed payments to fraud monitoring.
+        if (saved && t.getStatus()
+                == paypulse.model.TransactionStatus.SUCCESS) {
+
+            FraudHub.report(t);
+        }
+
+        PaymentLog.add(
+                t.getTxnType() + " " +
+                        t.getSenderUpi() + " -> " +
+                        t.getReceiverUpi() + " " +
+                        t.getStatus()
+        );
+    }
     /** Stores the payment and both balances in MySQL as one all-or-nothing step. */
     private boolean saveToDatabase(Transaction t, User receiver) {
         if (service.isMemoryOnly()) {
