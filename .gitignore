@@ -30,3 +30,18 @@ bin/
 .DS_Store
 
 db.properties
+# Generated transaction reports
+backups/
+statements/
+
+# Generated fraud reports
+fraud_report_flags.txt
+fraud_report_top_senders.csv
+
+# Temporary ZIP files
+src.zip
+# Temporary Java compilation source list
+sources.txt
+
+fraud_log.txt
+users.csv
