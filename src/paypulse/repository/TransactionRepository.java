@@ -79,14 +79,8 @@ public class TransactionRepository implements Repository<Transaction, Integer> {
     // ---------------- Read ----------------
     @Override
     public Optional<Transaction> findById(Integer id) throws SQLException {
-        String sql = "SELECT " + COLUMNS + " FROM transactions WHERE id = ?";
-        try (Connection con = DBConnection.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
-            ps.setInt(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
-            }
-        }
+        List<Transaction> found = query("SELECT " + COLUMNS + " FROM transactions WHERE id = ?", id);
+        return found.isEmpty() ? Optional.empty() : Optional.of(found.get(0));
     }
 
     @Override
@@ -100,13 +94,12 @@ public class TransactionRepository implements Repository<Transaction, Integer> {
                 upiId, upiId);
     }
 
-    private List<Transaction> query(String sql, String... params) throws SQLException {
+    /** The one place that runs a SELECT: fills the ? marks, reads every row into a payment. */
+    private List<Transaction> query(String sql, Object... params) throws SQLException {
         List<Transaction> list = new ArrayList<>();
         try (Connection con = DBConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql)) {
-            for (int i = 0; i < params.length; i++) {
-                ps.setString(i + 1, params[i]);
-            }
+            bindAll(ps, params);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     list.add(mapRow(rs));
@@ -135,24 +128,28 @@ public class TransactionRepository implements Repository<Transaction, Integer> {
     /** Only the status and note can change after a payment exists. */
     @Override
     public boolean update(Transaction t) throws SQLException {
-        String sql = "UPDATE transactions SET status = ?, note = ? WHERE id = ?";
-        try (Connection con = DBConnection.getConnection();
-             PreparedStatement ps = con.prepareStatement(sql)) {
-            ps.setString(1, t.getStatus().name());
-            ps.setString(2, t.getNote());
-            ps.setInt(3, t.getId());
-            return ps.executeUpdate() > 0;
-        }
+        return change("UPDATE transactions SET status = ?, note = ? WHERE id = ?",
+                t.getStatus().name(), t.getNote(), t.getId());
     }
 
     // ---------------- Delete ----------------
     @Override
     public boolean delete(Integer id) throws SQLException {
-        String sql = "DELETE FROM transactions WHERE id = ?";
+        return change("DELETE FROM transactions WHERE id = ?", id);
+    }
+
+    /** The one place that runs an UPDATE or DELETE. True if at least one row changed. */
+    private boolean change(String sql, Object... params) throws SQLException {
         try (Connection con = DBConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql)) {
-            ps.setInt(1, id);
+            bindAll(ps, params);
             return ps.executeUpdate() > 0;
+        }
+    }
+
+    private void bindAll(PreparedStatement ps, Object[] params) throws SQLException {
+        for (int i = 0; i < params.length; i++) {
+            ps.setObject(i + 1, params[i]);
         }
     }
 
