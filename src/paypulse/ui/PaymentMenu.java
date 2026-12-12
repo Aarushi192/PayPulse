@@ -10,33 +10,28 @@ import paypulse.model.BillPayment;
 import paypulse.model.P2PTransaction;
 import paypulse.model.Transaction;
 import paypulse.model.User;
-import paypulse.repository.TransactionRepository;
-import paypulse.service.BackupService;
 import paypulse.service.HistoryService;
 import paypulse.service.MonthlySpendTable;
-import paypulse.service.PaymentAnalytics;
-import paypulse.service.StatementExporter;
+import paypulse.service.PaymentProcessor;
+import paypulse.service.PaymentResult;
 import paypulse.service.UserService;
 import paypulse.service.FraudHub;
 import paypulse.util.PaymentLog;
 import paypulse.util.ReceiptFormatter;
-import paypulse.util.ValidationUtil;
 
-import java.io.File;
-import java.io.IOException;
-import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Scanner;
 import java.util.TreeSet;
 
-/** Console menu for Person B: send money, pay bills, history, receipts, monthly spend. */
+/**
+ * Console menu for Person B. It only shows the menu and joins the pieces together:
+ * PaymentInput asks the questions, PaymentProcessor moves the money, PaymentReports shows the read-only screens.
+ */
 public class PaymentMenu {
 
-    private final UserService service;
     private final User sender;                       // the logged-in user
-    private final Scanner sc;
+    private final UserService service;
     private final HistoryService history = new HistoryService();
     private final MonthlySpendTable spendTable;
     private final TransactionRepository txnRepo = new TransactionRepository();   // used only when MySQL is connected
@@ -45,7 +40,6 @@ public class PaymentMenu {
     public PaymentMenu(UserService service, User sender, Scanner sc) {
         this.service = service;
         this.sender = sender;
-        this.sc = sc;
         this.spendTable = new MonthlySpendTable(new ArrayList<>(new TreeSet<>(service.getUpiIds())));
         if (!service.isMemoryOnly()) {
             try {
@@ -63,35 +57,20 @@ public class PaymentMenu {
     public void run() {
         try {
             while (true) {
-                System.out.println("\n=== PayPulse: Payments (" + sender.getMaskedUpi() + ") ===");
-                System.out.printf("Balance: %.2f%n", sender.getBalance());
-                System.out.println("1. Send money");
-                System.out.println("2. Pay a bill");
-                System.out.println("3. Payment history");
-                System.out.println("4. Show a receipt");
-                System.out.println("5. Search notes");
-                System.out.println("6. Monthly spend table");
-                System.out.println("7. Recent receivers");
-                System.out.println("8. Queue a payment for later");
-                System.out.println("9. Send queued payments");
-                System.out.println("10. Remove failed payments from history");
-                System.out.println("11. Statistics");
-                System.out.println("12. Export statement to a file");
-                System.out.println("13. Exit");
-                String choice = ask("Choose: ");
-                switch (choice) {
+                printMenu();
+                switch (input.ask("Choose: ")) {
                     case "1" -> sendMoney();
                     case "2" -> payBill();
-                    case "3" -> showHistory();
-                    case "4" -> showReceipt();
-                    case "5" -> searchNotes();
+                    case "3" -> reports.showHistory();
+                    case "4" -> reports.showReceipt();
+                    case "5" -> reports.searchNotes();
                     case "6" -> System.out.println("\n" + spendTable.render());
-                    case "7" -> showRecentReceivers();
+                    case "7" -> reports.showRecentReceivers();
                     case "8" -> queuePayment();
                     case "9" -> sendQueued();
                     case "10" -> System.out.println("Removed " + history.removeFailed() + " failed payment(s).");
-                    case "11" -> showStatistics();
-                    case "12" -> exportStatement();
+                    case "11" -> reports.showStatistics();
+                    case "12" -> reports.exportStatement();
                     case "13" -> {
                         System.out.println("Goodbye!");
                         return;
@@ -118,17 +97,17 @@ public class PaymentMenu {
 
     /** Asks the three questions and builds the payment. Returns null if the user cancels. */
     private Transaction askP2P() {
-        Double amount = askAmount();
+        Double amount = input.askAmount();
         if (amount == null) {
             return null;
         }
-        User receiver = askReceiver("Send to (UPI ID): ");
+        User receiver = input.askReceiver("Send to (UPI ID): ");
         if (receiver == null) {
             return null;
         }
         String note = "";
-        if (askYesNo("Add a message? (y/n): ")) {
-            note = ask("Message: ");
+        if (input.askYesNo("Add a message? (y/n): ")) {
+            note = input.ask("Message: ");
         }
         return new P2PTransaction(sender.getUpiId(), receiver.getUpiId(), amount, note);
     }
@@ -174,11 +153,11 @@ public class PaymentMenu {
     // ---------------- Pay a bill (asks: amount, then biller UPI ID, then what the bill is for, then the PIN) ----------------
     private void payBill() {
         System.out.println("\n--- Pay a bill --- (type 'cancel' at any question to go back)");
-        Double amount = askAmount();
+        Double amount = input.askAmount();
         if (amount == null) {
             return;
         }
-        User biller = askReceiver("Biller UPI ID (e.g. bescom@upi): ");
+        User biller = input.askReceiver("Biller UPI ID (e.g. bescom@upi): ");
         if (biller == null) {
             return;
         }
@@ -417,88 +396,52 @@ public class PaymentMenu {
             System.out.println("No payments yet.");
             return;
         }
-        PaymentAnalytics stats = new PaymentAnalytics(all);
-        System.out.println("\n--- Statistics ---");
-        System.out.printf("Total sent     : %.2f%n", stats.totalSent());
-        System.out.printf("Fees paid      : %.2f%n", stats.totalFees());
-        System.out.printf("Average amount : %.2f%n", stats.averageAmount().orElse(0));
-        System.out.println("Biggest        : " + stats.biggest().map(Transaction::toString).orElse("none"));
-        System.out.println("Per receiver   : " + stats.sentPerReceiver());
-        System.out.println("By type        : " + stats.countByType());
-        System.out.println("Success/other  : " + stats.successVersusOthers());
     }
 
-    private void exportStatement() {
-        if (history.size() == 0) {
-            System.out.println("No payments to export.");
+    // ---------------- Queue: send later ----------------
+    private void queuePayment() {
+        System.out.println("\n--- Queue a payment --- (type 'cancel' at any question to go back)");
+        Transaction t = askP2P();
+        if (t != null) {
+            history.queuePending(t);
+            System.out.println("Queued. Payments waiting: " + history.pendingCount());
+        }
+    }
+
+    private void sendQueued() {
+        if (history.pendingCount() == 0) {
+            System.out.println("No queued payments.");
             return;
         }
-        String handle = sender.getUpiId().substring(0, sender.getUpiId().indexOf('@'));
-        File csv = new File("statements", handle + "_statement.csv");
-        File txt = new File("statements", handle + "_statement.txt");
-        StatementExporter exporter = new StatementExporter();
-        try {
-            int rows = exporter.exportCsv(history.getAll(), csv);
-            exporter.exportText(history.getAll(), txt);
-            File copy = new BackupService(new File("backups")).backup(csv);
-            System.out.println("Saved " + rows + " payment(s) to " + csv.getPath() + " and " + txt.getPath());
-            System.out.println("Backup copy: " + copy.getPath());
-        } catch (IOException e) {
-            System.out.println("Could not write the statement: " + e.getMessage());
+        System.out.println("\n" + history.pendingCount() + " queued payment(s) are ready to send.");
+        if (!input.askPin("Enter UPI PIN to send them (or 'cancel'): ")) {
+            return;                                          // they stay in the queue
+        }
+        Transaction t;
+        while ((t = history.nextPending()) != null) {        // oldest first
+            System.out.println("\nSending queued payment #" + t.getId() + " ...");
+            show(processor.execute(t));
         }
     }
 
-    // ---------------- History, receipt, search ----------------
-    private void showHistory() {
-        System.out.println("\n--- Payment history ---");
-        if (history.size() == 0) {
-            System.out.println("No payments yet.");
-            return;
-        }
-        System.out.println("1. Oldest first  2. Newest first  3. Biggest amount first");
-        List<Transaction> list;
-        switch (ask("Sort by (1-3, default 1): ")) {
-            case "2" -> list = history.newestFirst();
-            case "3" -> list = history.sortedByAmount();
-            default -> list = history.oldestFirst();
-        }
-        System.out.println(ReceiptFormatter.tableHeader());
-        for (Transaction t : list) {
-            System.out.println(ReceiptFormatter.tableRow(t));
-        }
+    // ---------------- Helpers ----------------
+    /** Shows what is about to be paid, then asks for the PIN (like GPay). True only if the PIN was right. */
+    private boolean confirmWithPin(Transaction t) {
+        User to = service.getUser(t.getReceiverUpi());
+        String fee = t.calculateFee() > 0 ? String.format(" + fee %.2f", t.calculateFee()) : "";
+        System.out.printf("%nPay %.2f%s to %s (%s)%n", t.getAmount(), fee, to.getName(), to.getMaskedUpi());
+        return input.askPin("Enter UPI PIN (or 'cancel'): ");
     }
 
-    private void showReceipt() {
-        String rawId = ask("Payment ID: ");
-        try {
-            int id = Integer.parseInt(rawId);
-            Transaction t = history.findById(id);             // HashMap lookup
-            if (t == null) {
-                System.out.println("No payment with ID " + id + " in this session.");
-            } else {
-                System.out.println("\n" + ReceiptFormatter.receipt(t));
-            }
-        } catch (NumberFormatException e) {
-            System.out.println("The ID must be a number.");
+    /** Prints the outcome of a payment: the message, the receipt if it worked, and any database problem. */
+    private void show(PaymentResult result) {
+        System.out.println(result.message());
+        if (result.success()) {
+            System.out.println();
+            System.out.println(ReceiptFormatter.receipt(result.transaction()));
         }
-    }
-
-    private void searchNotes() {
-        String keyword = ask("Search notes for: ");
-        List<Transaction> found = ReceiptFormatter.searchNotes(history.getAll(), keyword);
-        if (found.isEmpty()) {
-            System.out.println("No notes contain \"" + keyword + "\".");
-            return;
+        if (result.saveError() != null) {
+            System.out.println(result.saveError());
         }
-        System.out.println(ReceiptFormatter.tableHeader());
-        for (Transaction t : found) {
-            System.out.println(ReceiptFormatter.tableRow(t));
-        }
-    }
-
-    // ---------------- Input helper ----------------
-    private String ask(String prompt) {
-        System.out.print(prompt);
-        return sc.nextLine().trim();
     }
 }
