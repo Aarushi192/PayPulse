@@ -5,19 +5,16 @@ import paypulse.exception.InvalidPinException;
 import paypulse.exception.InvalidUPIException;
 import paypulse.model.User;
 import paypulse.repository.FraudFlagRepository;
-import paypulse.repository.UserRepository;
 import paypulse.service.FraudHub;
 import paypulse.service.FraudMonitor;
+import paypulse.service.ServiceFactory;
 import paypulse.service.UserService;
-import paypulse.util.DBConnection;
 
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -33,39 +30,42 @@ public class PaymentGuiMain {
 
     private static UserService service;
     private static boolean demoMode;
+    private static boolean standalone = false;       // true when started by main(), false when opened from GuiLauncher
+    private static boolean fraudCheckingStarted = false;
 
     /** What a successful login gives back. */
     private record Session(PaymentContext ctx, String warning) { }
 
+    /** Starts the payment windows on their own. GuiLauncher is the shared start page. */
     public static void main(String[] args) {
+        standalone = true;
         // Database work happens here on the main thread, before any window exists
-        service = startUserService();
-        demoMode = service.isMemoryOnly() || (args.length > 0 && args[0].equals("--demo"));
+        prepare(ServiceFactory.create(), args.length > 0 && args[0].equals("--demo"));
+        SwingUtilities.invokeLater(() -> {
+            Thread.setDefaultUncaughtExceptionHandler((t, e) -> GuiMessages.error(null, "Unexpected error", e));
+            openLogin();
+        });
+    }
+
+    /**
+     * Gets ready to open the payment windows: demo users and the fraud checker.
+     * Does database work, so call it before any window exists (not on the Swing thread).
+     */
+    public static void prepare(UserService userService, boolean demo) {
+        service = userService;
+        demoMode = service.isMemoryOnly() || demo;
         if (demoMode) {
             seedDemoUsers();
         }
         startFraudChecking();
-
-        SwingUtilities.invokeLater(() -> {
-            try {
-                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-            } catch (Exception ignored) { /* the default look and feel is fine */ }
-            Thread.setDefaultUncaughtExceptionHandler((t, e) ->
-                    GuiMessages.error(null, "Unexpected error", e));
-            promptLogin();
-        });
     }
 
-    // ---------------- Start-up (same idea as Main) ----------------
-    private static UserService startUserService() {
-        try (Connection con = DBConnection.getConnection()) {
-            UserService s = new UserService(new UserRepository());
-            System.out.println("Connected to the database. Loaded " + s.loadFromDatabase() + " user(s).");
-            return s;
-        } catch (SQLException | IllegalStateException e) {
-            System.out.println("Database not available (" + e.getMessage() + "). MEMORY-ONLY mode.");
-            return new UserService();
-        }
+    /** Shows the login box; after a good login the payment window opens. Call on the Swing thread. */
+    public static void openLogin() {
+        try {
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+        } catch (Exception ignored) { /* the default look and feel is fine */ }
+        promptLogin();
     }
 
     private static void seedDemoUsers() {
@@ -74,7 +74,10 @@ public class PaymentGuiMain {
         for (String[] d : demo) {
             try {
                 User u = service.registerNew(d[0], d[1], d[2]);
-                service.addMoney(u, Double.parseDouble(d[3]));
+                double start = Double.parseDouble(d[3]);
+                if (start > 0) {                     // deposit() rejects 0
+                    service.addMoney(u, start);
+                }
             } catch (InvalidUPIException | InvalidPinException e) {
                 // already registered: keep the existing account untouched
             }
@@ -83,6 +86,10 @@ public class PaymentGuiMain {
 
     /** Fraud rules and the background monitor, so payments made here are checked like in the console program. */
     private static void startFraudChecking() {
+        if (fraudCheckingStarted) {
+            return;                                  // only one monitor thread, even if prepare() runs twice
+        }
+        fraudCheckingStarted = true;
         if (new File(RULES_FILE).exists()) {
             try {
                 FraudHub.SERVICE.loadThresholds(RULES_FILE);
@@ -112,7 +119,10 @@ public class PaymentGuiMain {
         int choice = JOptionPane.showConfirmDialog(null, panel, "PayPulse - Payments login",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
         if (choice != JOptionPane.OK_OPTION) {
-            System.exit(0);
+            if (standalone) {
+                System.exit(0);                      // from GuiLauncher, cancel just goes back to the launcher
+            }
+            return;
         }
         login(upiField.getText().trim(), new String(pinField.getPassword()).trim());
     }
