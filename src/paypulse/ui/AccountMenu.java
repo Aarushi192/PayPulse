@@ -4,16 +4,18 @@ import paypulse.exception.AccountLockedException;
 import paypulse.exception.InvalidPinException;
 import paypulse.exception.InvalidUPIException;
 import paypulse.model.User;
-import paypulse.service.CsvUserImporter;
+import paypulse.service.AccountReports;
 import paypulse.service.UserService;
 import paypulse.util.ValidationUtil;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Scanner;
 
-/** Console menus for Person A: register, login, account details, CSV import, reports. */
+/**
+ * Console menus for Person A. This class only reads input and prints; every rule
+ * (validation, saving, importing) is in UserService, so the Swing screens reuse it.
+ */
 public class AccountMenu {
 
     private final UserService service;
@@ -34,12 +36,11 @@ public class AccountMenu {
                 System.out.println("3. Import users from CSV");
                 System.out.println("4. Reports");
                 System.out.println("5. Exit");
-                String choice = ask("Choose: ");
-                switch (choice) {
+                switch (ask("Choose: ")) {
                     case "1" -> register();
                     case "2" -> login();
                     case "3" -> importCsv();
-                    case "4" -> reports();
+                    case "4" -> System.out.println("\n--- Reports ---\n" + AccountReports.build(service));
                     case "5" -> {
                         System.out.println("Goodbye!");
                         return;
@@ -52,20 +53,20 @@ public class AccountMenu {
         }
     }
 
-    // ---------------- Register (with input validation loop) ----------------
+    // ---------------- Register ----------------
     private void register() {
         System.out.println("\n--- Register ---");
         while (true) {
             try {
                 String upi = ask("UPI ID (e.g. ravi@upi): ");
-                String name = askName();
-                String pin = readPin("Choose a 4-digit PIN: ");
-                User user = service.registerNew(upi, name, pin);
+                String name = ask("Full name: ");
+                String pin = ask("Choose a 4-digit PIN: ");
+                User user = service.registerNew(upi, name, pin);      // validates everything
                 System.out.println("Registered " + user.getName() + " as " + user.getMaskedUpi());
                 return;
             } catch (InvalidUPIException | InvalidPinException | IllegalArgumentException e) {
                 System.out.println("Invalid input: " + e.getMessage());
-                if (!askYesNo("Try again? (y/n): ")) {
+                if (!ask("Try again? (y/n): ").equalsIgnoreCase("y")) {
                     return;
                 }
             } catch (IllegalStateException e) {
@@ -80,13 +81,11 @@ public class AccountMenu {
         System.out.println("\n--- Login ---");
         try {
             String upi = ask("UPI ID: ");
-            String pin = readPin("PIN: ");
+            String pin = ValidationUtil.parsePin(ask("PIN: "));       // a badly formed PIN is not a failed attempt
             User user = service.login(upi, pin);
             System.out.println("Login successful. Welcome, " + user.getName() + "!");
             accountMenu(user);
-        } catch (InvalidUPIException e) {
-            System.out.println("Login failed: " + e.getMessage());
-        } catch (InvalidPinException e) {
+        } catch (InvalidUPIException | InvalidPinException e) {
             System.out.println("Login failed: " + e.getMessage());
         } catch (AccountLockedException e) {
             System.out.println("LOCKED: " + e.getMessage());
@@ -103,18 +102,19 @@ public class AccountMenu {
             System.out.println("2. Add money");
             System.out.println("3. Add contact");
             System.out.println("4. View contacts");
-            System.out.println("5. Logout");
-            String choice = ask("Choose: ");
-            switch (choice) {
+            System.out.println("5. Change name");
+            System.out.println("6. Logout");
+            switch (ask("Choose: ")) {
                 case "1" -> showDetails(user);
                 case "2" -> addMoney(user);
                 case "3" -> addContact(user);
                 case "4" -> System.out.println("Contacts: " + user.getContacts());
-                case "5" -> {
+                case "5" -> changeName(user);
+                case "6" -> {
                     System.out.println("Logged out.");
                     return;
                 }
-                default -> System.out.println("Please enter a number from 1 to 5.");
+                default -> System.out.println("Please enter a number from 1 to 6.");
             }
         }
     }
@@ -141,11 +141,21 @@ public class AccountMenu {
     }
 
     private void addContact(User user) {
-        String contact = ask("Contact's UPI ID: ");
-        if (service.addContact(user.getUpiId(), contact)) {
+        if (service.addContact(user.getUpiId(), ask("Contact's UPI ID: "))) {
             System.out.println("Contact saved.");
         } else {
             System.out.println("Could not add: that UPI ID is not registered (or it is your own).");
+        }
+    }
+
+    private void changeName(User user) {
+        try {
+            service.updateName(user.getUpiId(), ask("New name: "));
+            System.out.println("Name updated to " + user.getName());
+        } catch (InvalidUPIException | IllegalArgumentException e) {
+            System.out.println("Invalid name: " + e.getMessage());
+        } catch (IllegalStateException e) {
+            System.out.println("Database problem: " + e.getMessage());
         }
     }
 
@@ -157,10 +167,7 @@ public class AccountMenu {
             path = "users.csv";
         }
         try {
-            CsvUserImporter.ImportResult result = CsvUserImporter.read(path, service.getUpiIds());
-            int added = service.importUsers(result);
-            result.printSummary();
-            System.out.println("Added to the system: " + added);
+            System.out.print(service.importFromFile(path).getSummary());
         } catch (IOException e) {
             System.out.println("Could not read file '" + path + "': " + e.getMessage());
         } catch (IllegalStateException e) {
@@ -168,53 +175,9 @@ public class AccountMenu {
         }
     }
 
-    // ---------------- Reports (streams) ----------------
-    private void reports() {
-        System.out.println("\n--- Reports ---");
-        System.out.println("Users (A to Z):");
-        for (User u : service.getUsersSortedByName()) {
-            System.out.println("  " + u);
-        }
-        System.out.println("Top 3 richest:");
-        List<User> top = service.getRichestUsers(3);
-        top.forEach(u -> System.out.printf("  %s  %.2f%n", u.getName(), u.getBalance()));
-        System.out.println("Locked accounts: "
-                + service.getLockedAccounts().stream().map(User::getName).toList());
-        System.out.printf("Total money in the system: %.2f%n", service.getTotalMoney());
-        System.out.println("Recent logins: " + service.getRecentLogins());
-    }
-    private String askName() {
-        while (true) {
-            String raw = ask("Full name: ");
-            try {
-                return ValidationUtil.validateName(raw);
-            } catch (IllegalArgumentException e) {
-                System.out.println("Invalid name: " + e.getMessage());
-            }
-        }
-    }
-
-    // ---------------- Input helpers ----------------
+    // ---------------- Input helper ----------------
     private String ask(String prompt) {
         System.out.print(prompt);
         return sc.nextLine().trim();
-    }
-
-    private boolean askYesNo(String prompt) {
-        return ask(prompt).equalsIgnoreCase("y");
-    }
-
-    /** try / multi-catch / finally for PIN input. */
-    private String readPin(String prompt) throws InvalidPinException {
-        String raw = null;
-        try {
-            raw = ask(prompt);
-            Integer.parseInt(raw);                         // may throw NumberFormatException
-            return ValidationUtil.parsePin(raw);
-        } catch (NumberFormatException | NullPointerException e) {
-            throw new InvalidPinException("PIN must contain digits only.", e);
-        } finally {
-            raw = null;                                    // clear the input buffer
-        }
     }
 }

@@ -8,7 +8,7 @@ import paypulse.model.RegularUser;
 import paypulse.model.User;
 import paypulse.service.UserService;
 
-/** Phase 2 test: HashMap, HashSet, ArrayList, Deque, Iterator, Comparable, Comparator. */
+/** Demo of collections: HashMap, HashSet, ArrayList, Deque, Iterator, Comparable, Comparator. */
 public class CollectionsDemo {
 
     public static void main(String[] args) throws Exception {

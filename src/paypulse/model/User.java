@@ -32,7 +32,7 @@ public abstract class User implements Authenticatable, Comparable<User> {
         this(upiId, name, pin, balance, 0, false, 0.0);
     }
 
-    // Full constructor (also used later when loading rows from MySQL)
+    // Full constructor (also used when loading rows from MySQL)
     public User(String upiId, String name, String pin, double balance,
                 int failedAttempts, boolean locked, double dailySpent) {
         this.upiId = upiId;
@@ -48,7 +48,7 @@ public abstract class User implements Authenticatable, Comparable<User> {
     /** Each user type has its own daily sending limit. */
     public abstract double getDailyLimit();
 
-    /** Short label such as REGULAR or MERCHANT (will become user_type in the DB). */
+    /** Short label such as REGULAR or MERCHANT (stored in the user_type column). */
     public abstract String getUserType();
 
     // ---------------- Authentication ----------------
@@ -75,7 +75,7 @@ public abstract class User implements Authenticatable, Comparable<User> {
         this.locked = true;
     }
 
-    // ---------------- Wallet (Phase 3: synchronized) ----------------
+    // ---------------- Wallet (synchronized, safe for many threads) ----------------
     /** Person B calls this when crediting the receiver. */
     public synchronized void deposit(double amount) {
         if (amount <= 0) {

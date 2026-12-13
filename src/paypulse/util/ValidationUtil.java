@@ -7,10 +7,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Predicate;
 
-/** Validation helpers: Strings, wrappers and Predicate rules. */
+/** Validation helpers: Strings, wrappers and Predicate rules. The only place where input rules live. */
 public class ValidationUtil {
 
     private ValidationUtil() { }
+
+    /** Cleaned and validated account fields, shared by registration and CSV import. */
+    public record AccountDetails(String upiId, String name, String pin) { }
 
     // ---------- Reusable rules as Predicate<String> (lambdas) ----------
     public static final Predicate<String> NOT_BLANK = s -> s != null && !s.isBlank();
@@ -66,6 +69,7 @@ public class ValidationUtil {
         return sb.toString();
     }
 
+    /** Cleans the name and checks it: letters, spaces, '.', '-' or apostrophe only, 2 to 50 characters. */
     public static String validateName(String rawName) {
         String name = cleanName(rawName);
         if (name.isEmpty()) {
@@ -93,6 +97,13 @@ public class ValidationUtil {
             throw new InvalidPinException("PIN must be exactly 4 digits.");
         }
         return pin;
+    }
+
+    /** Validates UPI ID, name and PIN together. Registration and CSV import both call this. */
+    public static AccountDetails validateAccount(String upiId, String rawName, String rawPin)
+            throws InvalidUPIException, InvalidPinException {
+        validateUpi(upiId);
+        return new AccountDetails(upiId, validateName(rawName), parsePin(rawPin));
     }
 
     /** Parses a money amount. Must be a number greater than zero. */

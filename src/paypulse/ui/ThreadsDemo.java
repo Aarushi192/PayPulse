@@ -6,7 +6,7 @@ import paypulse.service.AccountNotifier;
 import paypulse.service.DailyLimitReset;
 import paypulse.service.UserService;
 
-/** Phase 3 test: synchronization, thread lifecycle, interrupt/join, wait/notify. */
+/** Demo of threads: synchronization, thread lifecycle, interrupt/join, wait/notify. */
 public class ThreadsDemo {
 
     /** A wallet with NO synchronization, used only to show the race condition. */

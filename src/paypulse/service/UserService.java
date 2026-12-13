@@ -7,6 +7,7 @@ import paypulse.model.User;
 import paypulse.repository.UserRepository;
 import paypulse.util.ValidationUtil;
 
+import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -23,14 +24,15 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /**
- * Person A's service. Users live in memory (collections) and, when a repository is given,
- * every change is also saved to MySQL. With no repository it runs in memory-only mode.
+ * Person A's service. All account rules live here, so the console menu and the Swing screens
+ * both call the same methods. Users live in memory and, when a repository is given, every change
+ * is also saved to MySQL. With no repository it runs in memory-only mode.
  */
 public class UserService {
 
     private static final int MAX_RECENT_LOGINS = 5;
 
-    /** Comparator by balance (lambda / method reference style). */
+    /** Comparator by balance (method reference style). */
     public static final Comparator<User> BY_BALANCE = Comparator.comparingDouble(User::getBalance);
 
     private final Map<String, User> users = new HashMap<>();        // upiId -> User
@@ -79,27 +81,16 @@ public class UserService {
         return true;
     }
 
-    /** Validates raw input from the menu, then registers (and saves) a RegularUser. */
+    /** Validates raw input from a screen, then registers (and saves) a RegularUser. */
     public synchronized User registerNew(String upiId, String rawName, String rawPin)
             throws InvalidUPIException, InvalidPinException {
-        ValidationUtil.validateUpi(upiId);
-        String pin = ValidationUtil.parsePin(rawPin);
-        String name = ValidationUtil.validateName(rawName);
-        if (name.isEmpty()) {
-            throw new IllegalArgumentException("Name cannot be empty.");
+        ValidationUtil.AccountDetails d = ValidationUtil.validateAccount(upiId, rawName, rawPin);
+        if (upiIds.contains(d.upiId())) {
+            throw new InvalidUPIException("UPI ID already registered: " + d.upiId());
         }
-        if (upiIds.contains(upiId)) {
-            throw new InvalidUPIException("UPI ID already registered: " + upiId);
-        }
-        User user = new RegularUser(upiId, name, pin);
+        User user = new RegularUser(d.upiId(), d.name(), d.pin());
         register(user);
-        try {
-            saveNew(user);
-        } catch (IllegalStateException e) {
-            users.remove(upiId);                  // keep memory and database consistent
-            upiIds.remove(upiId);
-            throw e;
-        }
+        saveNewOrRollback(user);
         return user;
     }
 
@@ -126,10 +117,28 @@ public class UserService {
         return user;
     }
 
-    // ---------------- Wallet helpers ----------------
+    // ---------------- Account changes ----------------
     public synchronized void addMoney(User user, double amount) {
         user.deposit(amount);
         saveChanges(user);
+    }
+
+    /** Changes the display name. The old name comes back if the database save fails. */
+    public synchronized User updateName(String upiId, String rawName) throws InvalidUPIException {
+        User user = users.get(upiId);
+        if (user == null) {
+            throw new InvalidUPIException("No such user: " + upiId);
+        }
+        String newName = ValidationUtil.validateName(rawName);   // validate before changing anything
+        String oldName = user.getName();
+        user.setName(newName);
+        try {
+            saveChanges(user);
+        } catch (IllegalStateException e) {
+            user.setName(oldName);
+            throw e;
+        }
+        return user;
     }
 
     /** Called by the DailyLimitReset thread. */
@@ -143,6 +152,15 @@ public class UserService {
     /** Saves a user after Person B's transfer changed the balance. */
     public void saveUser(User user) {
         saveChanges(user);
+    }
+
+    public synchronized boolean addContact(String ownerUpi, String contactUpi) {
+        User owner = users.get(ownerUpi);
+        if (owner == null || ownerUpi.equals(contactUpi) || !upiIds.contains(contactUpi)) {
+            return false;
+        }
+        owner.addContact(contactUpi);
+        return true;
     }
 
     // ---------------- Lookups ----------------
@@ -161,15 +179,6 @@ public class UserService {
 
     public synchronized List<String> getRecentLogins() {
         return new ArrayList<>(recentLogins);
-    }
-
-    public synchronized boolean addContact(String ownerUpi, String contactUpi) {
-        User owner = users.get(ownerUpi);
-        if (owner == null || ownerUpi.equals(contactUpi) || !upiIds.contains(contactUpi)) {
-            return false;
-        }
-        owner.addContact(contactUpi);
-        return true;
     }
 
     // ---------------- Sorting (Comparable / Comparator) ----------------
@@ -250,32 +259,30 @@ public class UserService {
     }
 
     // ---------------- CSV import ----------------
-    /** Registers (and saves) every valid user from an import. Returns how many were added. */
-    public synchronized int importUsers(CsvUserImporter.ImportResult result) {
+    /** Reads a CSV file, adds (and saves) every valid user, and returns the full result. */
+    public synchronized CsvUserImporter.ImportResult importFromFile(String path) throws IOException {
+        CsvUserImporter.ImportResult result = CsvUserImporter.read(path, getUpiIds());
         int added = 0;
         for (User u : result.getValid().values()) {
             if (register(u)) {
-                try {
-                    saveNew(u);
-                } catch (IllegalStateException e) {
-                    users.remove(u.getUpiId());
-                    upiIds.remove(u.getUpiId());
-                    throw e;
-                }
+                saveNewOrRollback(u);
                 added++;
             }
         }
-        return added;
+        result.setAdded(added);
+        return result;
     }
 
     // ---------------- Database helpers ----------------
-    private void saveNew(User user) {
+    private void saveNewOrRollback(User user) {
         if (repository == null) {
             return;
         }
         try {
             repository.save(user);
         } catch (SQLException e) {
+            users.remove(user.getUpiId());        // keep memory and database consistent
+            upiIds.remove(user.getUpiId());
             throw new IllegalStateException("Could not save user " + user.getUpiId(), e);
         }
     }

@@ -1,0 +1,5 @@
+upi_id,name,pin,balance,type
+neha@upi,neha verma,1357,2500,REGULAR
+karan@upi,Karan Singh,2468,0,REGULAR
+citymart@upi,City Mart,9999,50000,MERCHANT
+bad-id,Wrong Row,1234,100,REGULAR

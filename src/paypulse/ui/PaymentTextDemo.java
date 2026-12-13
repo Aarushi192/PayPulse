@@ -17,7 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-public class PaymentTextDemo {
+public class  PaymentTextDemo {
     public static void main(String[] args) {
         Map<String, User> users = new HashMap<>();
         users.put("ravi@upi", new RegularUser("ravi@upi", "Ravi", "1234", 80000));

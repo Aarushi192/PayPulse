@@ -27,19 +27,26 @@ public class CsvUserImporter {
         private final Map<String, User> valid = new LinkedHashMap<>();
         private final List<String> rejected = new ArrayList<>();
         private int totalRows = 0;
+        private int added = 0;
 
         public Map<String, User> getValid() { return valid; }
         public List<String> getRejected() { return rejected; }
         public int getTotalRows() { return totalRows; }
+        public int getAdded() { return added; }
+        void setAdded(int added) { this.added = added; }
 
-        public void printSummary() {
-            System.out.println("----- Import summary -----");
-            System.out.println("Rows read : " + totalRows);
-            System.out.println("Accepted  : " + valid.size());
-            System.out.println("Rejected  : " + rejected.size());
+        /** The summary as text, so the console menu and the Swing screen can both show it. */
+        public String getSummary() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("----- Import summary -----\n");
+            sb.append("Rows read : ").append(totalRows).append('\n');
+            sb.append("Accepted  : ").append(valid.size()).append('\n');
+            sb.append("Rejected  : ").append(rejected.size()).append('\n');
             for (String r : rejected) {
-                System.out.println("  x " + r);
+                sb.append("  x ").append(r).append('\n');
             }
+            sb.append("Added to the system: ").append(added).append('\n');
+            return sb.toString();
         }
     }
 
@@ -76,34 +83,32 @@ public class CsvUserImporter {
         return result;
     }
 
-    private static User parseLine(String line)
-            throws InvalidUPIException, InvalidPinException {
+    private static User parseLine(String line) throws InvalidUPIException, InvalidPinException {
         String[] f = line.split(",", -1);
         if (f.length < 4 || f.length > 5) {
             throw new IllegalArgumentException("Expected 4 or 5 columns but found " + f.length);
         }
-        String upi = f[0].trim();
-        ValidationUtil.validateUpi(upi);
+        ValidationUtil.AccountDetails d = ValidationUtil.validateAccount(f[0].trim(), f[1], f[2]);
+        double balance = parseBalance(f[3]);
 
-        String name = ValidationUtil.validateName(f[1]);
+        String type = f.length == 5 ? f[4].trim().toUpperCase() : "REGULAR";
+        return switch (type) {
+            case "REGULAR", "" -> new RegularUser(d.upiId(), d.name(), d.pin(), balance);
+            case "MERCHANT" -> new MerchantUser(d.upiId(), d.name(), d.pin(), balance);
+            default -> throw new IllegalArgumentException("Unknown user type " + type);
+        };
+    }
 
-        String pin = ValidationUtil.parsePin(f[2]);
-
+    private static double parseBalance(String raw) {
         double balance;
         try {
-            balance = Double.parseDouble(f[3].trim());
+            balance = Double.parseDouble(raw.trim());
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Balance is not a number");
         }
         if (balance < 0) {
             throw new IllegalArgumentException("Balance cannot be negative");
         }
-
-        String type = f.length == 5 ? f[4].trim().toUpperCase() : "REGULAR";
-        return switch (type) {
-            case "REGULAR", "" -> new RegularUser(upi, name, pin, balance);
-            case "MERCHANT" -> new MerchantUser(upi, name, pin, balance);
-            default -> throw new IllegalArgumentException("Unknown user type " + type);
-        };
+        return balance;
     }
 }
