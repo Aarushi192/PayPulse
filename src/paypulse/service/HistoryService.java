@@ -64,6 +64,17 @@ public class HistoryService {
         return new ArrayList<>(all);
     }
 
+    /** Only the payments this user sent. The history also holds payments received, which must not count as money sent. */
+    public List<Transaction> sentBy(String upiId) {
+        List<Transaction> sent = new ArrayList<>();
+        for (Transaction t : all) {
+            if (t.getSenderUpi().equals(upiId)) {
+                sent.add(t);
+            }
+        }
+        return sent;
+    }
+
     public List<Transaction> sortedByAmount() {
         List<Transaction> copy = getAll();
         Collections.sort(copy, new AmountComparator());
