@@ -80,12 +80,12 @@ public class PaymentReports {
 
     /** Statistics, worked out with streams. */
     public void showStatistics() {
-        List<Transaction> all = history.getAll();
-        if (all.isEmpty()) {
+        List<Transaction> sent = history.sentBy(sender.getUpiId());     // received payments are not money sent
+        if (sent.isEmpty()) {
             System.out.println("No payments yet.");
             return;
         }
-        PaymentAnalytics stats = new PaymentAnalytics(all);
+        PaymentAnalytics stats = new PaymentAnalytics(sent);
         System.out.println("\n--- Statistics ---");
         System.out.printf("Total sent     : %.2f%n", stats.totalSent());
         System.out.printf("Fees paid      : %.2f%n", stats.totalFees());
