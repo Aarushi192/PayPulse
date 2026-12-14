@@ -2,6 +2,7 @@ package paypulse.repository;
 
 import paypulse.model.BillPayment;
 import paypulse.model.P2PTransaction;
+import paypulse.model.SavingsTransfer;
 import paypulse.model.Transaction;
 import paypulse.model.TransactionStatus;
 import paypulse.model.User;
@@ -118,8 +119,12 @@ public class TransactionRepository implements Repository<Transaction, Integer> {
         String note = rs.getString("note");
         TransactionStatus status = TransactionStatus.valueOf(rs.getString("status"));
         java.time.LocalDateTime time = rs.getTimestamp("created_at").toLocalDateTime();
-        if ("BILL".equals(rs.getString("txn_type"))) {
+        String type = rs.getString("txn_type");
+        if ("BILL".equals(type)) {
             return new BillPayment(id, sender, receiver, amount, note, time, status);
+        }
+        if (SavingsTransfer.SAVE.equals(type) || SavingsTransfer.UNSAVE.equals(type)) {
+            return new SavingsTransfer(id, sender, amount, note, time, status, SavingsTransfer.SAVE.equals(type));
         }
         return new P2PTransaction(id, sender, receiver, amount, note, time, status);
     }
@@ -187,6 +192,60 @@ public class TransactionRepository implements Repository<Transaction, Integer> {
             if (ps.executeUpdate() != 1) {
                 throw new SQLException("User not found in database: " + user.getUpiId());
             }
+        }
+    }
+
+    // ---------------- Savings wallet ----------------
+    /** Creates the savings table if it is missing, so nobody has to run extra SQL by hand. */
+    public void ensureSavingsTable() throws SQLException {
+        String sql = "CREATE TABLE IF NOT EXISTS savings ("
+                + "upi_id VARCHAR(50) PRIMARY KEY, "
+                + "amount DECIMAL(12,2) NOT NULL DEFAULT 0, "
+                + "FOREIGN KEY (upi_id) REFERENCES users(upi_id))";
+        try (Connection con = DBConnection.getConnection();
+             Statement st = con.createStatement()) {
+            st.execute(sql);
+        }
+    }
+
+    /** What the user has in the savings wallet (0 if they never saved anything). */
+    public double loadSavings(String upiId) throws SQLException {
+        String sql = "SELECT amount FROM savings WHERE upi_id = ?";
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setString(1, upiId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getDouble("amount") : 0.0;
+            }
+        }
+    }
+
+    /**
+     * Saves a finished savings move: the spendable balance, the savings wallet AND the history row
+     * in ONE database transaction (all or nothing), the same way savePayment works.
+     */
+    public void saveSavingsMove(SavingsTransfer t, User user) throws SQLException {
+        Connection con = DBConnection.getConnection();
+        try {
+            con.setAutoCommit(false);
+            if (t.getStatus() == TransactionStatus.SUCCESS) {
+                updateBalance(con, user);
+                String upsert = "INSERT INTO savings (upi_id, amount) VALUES (?, ?) "
+                        + "ON DUPLICATE KEY UPDATE amount = VALUES(amount)";
+                try (PreparedStatement ps = con.prepareStatement(upsert)) {
+                    ps.setString(1, user.getUpiId());
+                    ps.setDouble(2, user.getSavings());
+                    ps.executeUpdate();
+                }
+            }
+            insert(con, t);
+            con.commit();
+        } catch (SQLException e) {
+            con.rollback();
+            throw e;
+        } finally {
+            con.setAutoCommit(true);
+            con.close();
         }
     }
 

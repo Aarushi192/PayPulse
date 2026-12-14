@@ -2,9 +2,9 @@ package paypulse.ui;
 
 import paypulse.model.BillPayment;
 import paypulse.model.P2PTransaction;
+import paypulse.model.SavingsTransfer;
 import paypulse.model.Transaction;
 import paypulse.model.User;
-import paypulse.repository.TransactionRepository;
 import paypulse.service.HistoryService;
 import paypulse.service.MonthlySpendTable;
 import paypulse.service.PaymentProcessor;
@@ -12,7 +12,6 @@ import paypulse.service.PaymentResult;
 import paypulse.service.UserService;
 import paypulse.util.ReceiptFormatter;
 
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.NoSuchElementException;
 import java.util.Scanner;
@@ -38,27 +37,14 @@ public class PaymentMenu {
         this.sender = sender;
         this.spendTable = new MonthlySpendTable(new ArrayList<>(new TreeSet<>(service.getUpiIds())));
 
-        TransactionRepository txnRepo = new TransactionRepository();   // used only when MySQL is connected
-        loadStoredPayments(txnRepo);
-
         // Order matters: PaymentInput needs the processor, PaymentReports needs the input.
         this.processor = new PaymentProcessor(service, sender, history, spendTable);
         this.input = new PaymentInput(sc, service, sender, processor);
         this.reports = new PaymentReports(history, sender, input);
-    }
 
-    /** Brings back this user's earlier payments from MySQL (skipped in memory-only mode). */
-    private void loadStoredPayments(TransactionRepository txnRepo) {
-        if (service.isMemoryOnly()) {
-            return;
-        }
-        try {
-            txnRepo.syncIdCounter();                 // new payment IDs continue after the stored ones
-            for (Transaction old : txnRepo.findByUser(sender.getUpiId())) {
-                history.record(old);
-            }
-        } catch (SQLException e) {
-            System.out.println("Could not read stored payments: " + e.getMessage());
+        String problem = processor.loadEarlierPayments();          // earlier payments and the savings wallet
+        if (problem != null) {
+            System.out.println(problem);
         }
     }
 
@@ -80,11 +66,12 @@ public class PaymentMenu {
                     case "10" -> System.out.println("Removed " + history.removeFailed() + " failed payment(s).");
                     case "11" -> reports.showStatistics();
                     case "12" -> reports.exportStatement();
-                    case "13" -> {
+                    case "13" -> savings();
+                    case "14" -> {
                         System.out.println("Back to the account menu.");
                         return;
                     }
-                    default -> System.out.println("Please enter a number from 1 to 13.");
+                    default -> System.out.println("Please enter a number from 1 to 14.");
                 }
                 if (sender.isLocked()) {             // 3 wrong PINs while confirming a payment
                     System.out.println("Your account is locked. You are logged out.");
@@ -110,7 +97,8 @@ public class PaymentMenu {
         System.out.println("10. Remove failed payments");
         System.out.println("11. Statistics");
         System.out.println("12. Export statement");
-        System.out.println("13. Back");
+        System.out.println("13. Savings wallet");
+        System.out.println("14. Back");
     }
 
     // ---------------- Send money (amount, receiver, optional message, then the PIN) ----------------
@@ -161,6 +149,32 @@ public class PaymentMenu {
         if (confirmWithPin(bill)) {
             show(processor.execute(bill));
         }
+    }
+
+    // ---------------- Savings wallet ----------------
+    private void savings() {
+        System.out.printf("%n--- Savings wallet ---%nSpendable balance: %.2f   In savings: %.2f   Total: %.2f%n",
+                sender.getBalance(), sender.getSavings(), sender.getBalance() + sender.getSavings());
+        System.out.println("1. Add to savings   2. Withdraw to balance   3. Back");
+        String choice = input.ask("Choose: ");
+        if (!choice.equals("1") && !choice.equals("2")) {
+            return;
+        }
+        boolean toSavings = choice.equals("1");
+        Double amount = input.askAmount();
+        if (amount == null) {
+            return;
+        }
+        System.out.printf("%n%s %.2f%n", toSavings ? "Move to savings:" : "Withdraw from savings:", amount);
+        if (!input.askPin("Enter UPI PIN (or 'cancel'): ")) {
+            return;
+        }
+        PaymentResult result = processor.executeSavings(new SavingsTransfer(sender.getUpiId(), amount, toSavings));
+        System.out.println(result.message());
+        if (result.saveError() != null) {
+            System.out.println(result.saveError());
+        }
+        System.out.printf("Spendable balance: %.2f   In savings: %.2f%n", sender.getBalance(), sender.getSavings());
     }
 
     // ---------------- Queue: send later ----------------

@@ -30,7 +30,7 @@ public class HistoryPanel extends JPanel {
     private final TableRowSorter<PaymentTableModel> sorter = new TableRowSorter<>(model);
 
     private final JComboBox<String> statusBox = new JComboBox<>(new String[]{"All", "SUCCESS", "FAILED", "PENDING"});
-    private final JComboBox<String> typeBox = new JComboBox<>(new String[]{"All", "P2P", "BILL"});
+    private final JComboBox<String> typeBox = new JComboBox<>(new String[]{"All", "P2P", "BILL", "SAVE", "UNSAVE"});
     private final JComboBox<String> directionBox = new JComboBox<>(new String[]{"All", "Sent", "Received"});
     private final JTextField searchField = new JTextField(14);
     private final JLabel countLabel = new JLabel(" ");

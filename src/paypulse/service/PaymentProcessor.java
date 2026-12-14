@@ -3,6 +3,7 @@ package paypulse.service;
 import paypulse.exception.DailyLimitExceededException;
 import paypulse.exception.InsufficientBalanceException;
 import paypulse.exception.InvalidAmountException;
+import paypulse.model.SavingsTransfer;
 import paypulse.model.Transaction;
 import paypulse.model.User;
 import paypulse.repository.TransactionRepository;
@@ -40,6 +41,8 @@ public class PaymentProcessor {
         }
         try {
             txnRepo.syncIdCounter();
+            txnRepo.ensureSavingsTable();
+            sender.setSavings(txnRepo.loadSavings(sender.getUpiId()));     // the savings wallet comes back too
             for (Transaction old : txnRepo.findByUser(sender.getUpiId())) {
                 history.record(old);
             }
@@ -92,6 +95,42 @@ public class PaymentProcessor {
                     + " " + t.getStatus());
         }
         return new PaymentResult(t, success, message, saveError);
+    }
+
+    /**
+     * Moves the user's own money into or out of the savings wallet and keeps a record, even if it fails.
+     * It is not a payment: no receiver, no fee, no daily limit, not counted as spending, and not sent to the fraud checker.
+     */
+    public PaymentResult executeSavings(SavingsTransfer t) {
+        boolean success = false;
+        String message;
+        String saveError = null;
+        try {
+            t.process(sender, sender);
+            success = true;
+            message = t.isToSavings() ? "Moved to savings." : "Withdrawn from savings.";
+        } catch (InsufficientBalanceException e) {          // also catches InsufficientSavingsException
+            message = "Not done: " + e.getMessage();
+        } catch (InvalidAmountException e) {
+            message = "Invalid amount: " + e.getMessage();
+        } finally {
+            saveError = saveSavingsMove(t);
+            history.record(t);
+            PaymentLog.add(t.getTxnType() + " " + t.getSenderUpi() + " " + t.getStatus());
+        }
+        return new PaymentResult(t, success, message, saveError);
+    }
+
+    private String saveSavingsMove(SavingsTransfer t) {
+        if (service.isMemoryOnly()) {
+            return null;
+        }
+        try {
+            txnRepo.saveSavingsMove(t, sender);
+            return null;
+        } catch (SQLException e) {
+            return "Could not save savings move #" + t.getId() + " to the database: " + e.getMessage();
+        }
     }
 
     /** Stores the payment and both balances in MySQL as one all-or-nothing step. Returns null if saved. */

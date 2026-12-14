@@ -48,3 +48,13 @@ CREATE TABLE IF NOT EXISTS fraud_flags (
     flagged_at      DATETIME     NOT NULL,
     FOREIGN KEY (transaction_id) REFERENCES transactions(id)
     );
+
+-- ------------------------------------------------------------ savings (B)
+-- The savings wallet: money that is still the user's, but cannot be spent until moved back.
+-- The app also creates this table by itself if it is missing.
+CREATE TABLE IF NOT EXISTS savings (
+                                       upi_id  VARCHAR(50)   PRIMARY KEY,
+    amount  DECIMAL(12,2) NOT NULL DEFAULT 0,
+    FOREIGN KEY (upi_id) REFERENCES users(upi_id)
+    );
+-- Savings moves are stored in transactions with txn_type SAVE (balance -> savings) or UNSAVE (savings -> balance).
