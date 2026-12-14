@@ -45,3 +45,7 @@ sources.txt
 
 fraud_log.txt
 users.csv
+.idea-backup/
+.idea/inspectionProfiles/
+backups/
+statements/

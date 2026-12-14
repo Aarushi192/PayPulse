@@ -2,6 +2,7 @@ package paypulse.model;
 
 import paypulse.exception.AccountLockedException;
 import paypulse.exception.InsufficientBalanceException;
+import paypulse.exception.InsufficientSavingsException;
 import paypulse.exception.InvalidPinException;
 
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ public abstract class User implements Authenticatable, Comparable<User> {
     private int failedAttempts;
     private boolean locked;
     private double dailySpent;
+    private double savings;          // separate savings wallet: still the user's money, but it cannot be spent
     private final List<String> contacts = new ArrayList<>();   // saved contacts (UPI IDs)
 
     // Overloaded constructors chained with this(...)
@@ -97,6 +99,35 @@ public abstract class User implements Authenticatable, Comparable<User> {
         dailySpent += amount;
     }
 
+    /**
+     * Person B: moves money from the spendable balance into the savings wallet.
+     * It is not spending, so the daily spent total is NOT changed.
+     */
+    public synchronized void moveToSavings(double amount) throws InsufficientBalanceException {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("Amount must be positive.");
+        }
+        if (amount > balance) {
+            throw new InsufficientBalanceException(
+                    "Spendable balance " + balance + " is less than " + amount);
+        }
+        balance -= amount;
+        savings += amount;
+    }
+
+    /** Person B: moves money from the savings wallet back to the spendable balance. */
+    public synchronized void moveFromSavings(double amount) throws InsufficientSavingsException {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("Amount must be positive.");
+        }
+        if (amount > savings) {
+            throw new InsufficientSavingsException(
+                    "Savings " + savings + " is less than " + amount);
+        }
+        savings -= amount;
+        balance += amount;
+    }
+
     public synchronized void resetDailySpent() {
         dailySpent = 0;
     }
@@ -142,10 +173,12 @@ public abstract class User implements Authenticatable, Comparable<User> {
     public synchronized double getBalance() { return balance; }
     public int getFailedAttempts() { return failedAttempts; }
     public boolean isLocked() { return locked; }
+    public synchronized double getSavings() { return savings; }
     public synchronized double getDailySpent() { return dailySpent; }
 
     public void setName(String name) { this.name = name; }
     public synchronized void setBalance(double balance) { this.balance = balance; }
+    public synchronized void setSavings(double savings) { this.savings = savings; }
     public synchronized void setDailySpent(double dailySpent) { this.dailySpent = dailySpent; }
 
     @Override

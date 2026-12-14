@@ -1,5 +1,6 @@
 package paypulse.service;
 
+import paypulse.model.SavingsTransfer;
 import paypulse.model.Transaction;
 import paypulse.model.TransactionStatus;
 
@@ -46,6 +47,9 @@ public class HistoryService {
     public void record(Transaction t) {
         all.add(t);
         byId.put(t.getId(), t);
+        if (t instanceof SavingsTransfer) {
+            return;                                       // moving your own money is not paying a receiver
+        }
         recentReceivers.remove(t.getReceiverUpi());       // remove + add moves it to the end (most recent)
         recentReceivers.add(t.getReceiverUpi());
     }
@@ -64,11 +68,11 @@ public class HistoryService {
         return new ArrayList<>(all);
     }
 
-    /** Only the payments this user sent. The history also holds payments received, which must not count as money sent. */
+    /** Only the payments this user sent. Received payments and savings moves are not money sent. */
     public List<Transaction> sentBy(String upiId) {
         List<Transaction> sent = new ArrayList<>();
         for (Transaction t : all) {
-            if (t.getSenderUpi().equals(upiId)) {
+            if (t.getSenderUpi().equals(upiId) && !(t instanceof SavingsTransfer)) {
                 sent.add(t);
             }
         }
