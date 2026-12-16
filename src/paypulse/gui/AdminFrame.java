@@ -2,35 +2,49 @@ package paypulse.gui;
 
 import paypulse.model.FlaggedAccountsReport;
 import paypulse.model.TopSendersReport;
+import paypulse.service.UserService;
 
 import javax.swing.*;
 import java.awt.*;
 
-// Admin window: login -> (Dashboard | Top Senders | Flagged Accounts). CardLayout se screens badalte hain.
-// Team ke shared GuiMain se kholne ke liye:  new AdminFrame().setVisible(true);
+// Admin window: login -> (Dashboard | Review Flags | Accounts | Top Senders | Flagged Accounts). CardLayout se screens badalte hain.
+// Shared start page se kholne ke liye:  new AdminFrame(userService).setVisible(true);
 public class AdminFrame extends JFrame {
-    private static final String LOGIN = "login", DASH = "dashboard", TOP = "top", FLAGGED = "flagged";
+    private static final String LOGIN = "login", DASH = "dashboard", REVIEW = "review", ACCOUNTS = "accounts",
+            TOP = "top", FLAGGED = "flagged";
 
-    private final AdminContext ctx = new AdminContext();
+    private final AdminContext ctx;
     private final CardLayout cards = new CardLayout();
     private final JPanel center = new JPanel(cards);
     private final JPanel nav = new JPanel(new FlowLayout(FlowLayout.LEFT));
-    private ReportPanel topPanel, flaggedPanel;
+    private final ReportPanel topPanel, flaggedPanel;
+    private final FlagReviewPanel reviewPanel;
+    private final AccountFreezePanel accountPanel;
 
+    /** Without the account service: freezing is switched off (the panel explains why). */
     public AdminFrame() {
+        this(null);
+    }
+
+    public AdminFrame(UserService users) {
         super("PayPulse - Admin & Fraud Management");
+        this.ctx = new AdminContext(users);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        setSize(820, 520);
+        setSize(900, 540);
         setLocationRelativeTo(null);
 
-        // Reports hamesha ctx ke taaza data se banti hain
+        // Reports hamesha ctx ke taaze data se banti hain
         topPanel = new ReportPanel("Top Senders Report",
                 () -> new TopSendersReport(ctx.service.getCheckedTransactions(), 5));
         flaggedPanel = new ReportPanel("Flagged Accounts Report",
                 () -> new FlaggedAccountsReport(ctx.service.flagsByPriority(), ctx.service.getFlaggedAccounts()));
+        reviewPanel = new FlagReviewPanel(ctx);
+        accountPanel = new AccountFreezePanel(ctx);
 
         center.add(new AdminLoginPanel(this::onLogin), LOGIN);
         center.add(new FraudDashboardPanel(ctx), DASH);
+        center.add(reviewPanel, REVIEW);
+        center.add(accountPanel, ACCOUNTS);
         center.add(topPanel, TOP);
         center.add(flaggedPanel, FLAGGED);
 
@@ -43,6 +57,8 @@ public class AdminFrame extends JFrame {
 
     private void buildNav() {
         addNav("Dashboard", () -> cards.show(center, DASH));
+        addNav("Review Flags", () -> { cards.show(center, REVIEW); reviewPanel.refresh(); });
+        addNav("Accounts", () -> { cards.show(center, ACCOUNTS); accountPanel.refresh(); });
         addNav("Top Senders", () -> { cards.show(center, TOP); topPanel.generate(); });
         addNav("Flagged Accounts", () -> { cards.show(center, FLAGGED); flaggedPanel.generate(); });
         addNav("Logout", () -> { nav.setVisible(false); cards.show(center, LOGIN); });

@@ -1,5 +1,8 @@
 package paypulse.gui;
 
+import paypulse.service.ServiceFactory;
+import paypulse.service.UserService;
+
 import javax.swing.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -8,6 +11,9 @@ import java.awt.event.WindowEvent;
 // Team ka shared GuiMain alag hoga; wahan se AdminFrame khulega.
 public class FraudGuiMain {
     public static void main(String[] args) {
+        // Accounts load from MySQL (or memory-only) before any window opens, so freezing works here too
+        UserService users = ServiceFactory.create();
+
         // Swing ka saara kaam EDT (Event Dispatch Thread) par hona chahiye
         SwingUtilities.invokeLater(() -> {
             try {
@@ -18,7 +24,7 @@ public class FraudGuiMain {
                     JOptionPane.showMessageDialog(null, "Unexpected error: " + e.getMessage(),
                             "Error", JOptionPane.ERROR_MESSAGE));
 
-            AdminFrame frame = new AdminFrame();
+            AdminFrame frame = new AdminFrame(users);
             frame.addWindowListener(new WindowAdapter() {
                 @Override public void windowClosed(WindowEvent e) { System.exit(0); }
             });

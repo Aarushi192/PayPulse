@@ -73,7 +73,7 @@ public class GuiLauncher extends JFrame {
 
     private void openAdmin() {
         if (adminFrame == null || !adminFrame.isDisplayable()) {
-            adminFrame = new AdminFrame();
+            adminFrame = new AdminFrame(service);       // shares the accounts, so the admin can freeze them
             adminFrame.setVisible(true);
         }
         adminFrame.toFront();
