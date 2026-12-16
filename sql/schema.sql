@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS users (
     failed_attempts INT           NOT NULL DEFAULT 0,           -- wrong PINs in a row
     locked          BOOLEAN       NOT NULL DEFAULT FALSE,       -- true after 3 wrong PINs
     daily_spent     DECIMAL(12,2) NOT NULL DEFAULT 0,           -- reset every day
-    user_type       VARCHAR(10)   NOT NULL DEFAULT 'REGULAR'    -- REGULAR or MERCHANT
+    user_type       VARCHAR(10)   NOT NULL DEFAULT 'REGULAR',   -- REGULAR or MERCHANT
+    frozen          BOOLEAN       NOT NULL DEFAULT FALSE,       -- true when the admin froze the account (payments refused)
+    frozen_reason   VARCHAR(255)  NOT NULL DEFAULT ''           -- why the admin froze it
     );
 
 -- ---------------------------------------------------------- transactions (B)
@@ -46,6 +48,9 @@ CREATE TABLE IF NOT EXISTS fraud_flags (
                                            reason          VARCHAR(255) NOT NULL,
     risk_score      INT          NOT NULL,
     flagged_at      DATETIME     NOT NULL,
+    review_status   VARCHAR(20)  NOT NULL DEFAULT 'PENDING',   -- PENDING, CONFIRMED_FRAUD or FALSE_ALARM (Java enum ReviewStatus)
+    review_note     VARCHAR(255) NOT NULL DEFAULT '',          -- the admin's note
+    reviewed_at     DATETIME     NULL,                         -- when the admin decided
     FOREIGN KEY (transaction_id) REFERENCES transactions(id)
     );
 

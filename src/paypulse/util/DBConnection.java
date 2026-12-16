@@ -32,8 +32,29 @@ public class DBConnection {
         return props;
     }
 
+    private static boolean columnsChecked = false;
+
     /** Callers must close the connection (use try-with-resources). */
     public static Connection getConnection() throws SQLException {
+        Connection con = open();
+        ensureNewColumns(con);
+        return con;
+    }
+
+    /** Once per run: adds the freeze / review columns to an older database. Quietly skipped if the tables do not exist yet. */
+    private static synchronized void ensureNewColumns(Connection con) {
+        if (columnsChecked) {
+            return;
+        }
+        try {
+            SchemaUpdater.ensureColumns(con);
+            columnsChecked = true;
+        } catch (SQLException e) {
+            // tables not created yet (schema.sql not run): try again on the next connection
+        }
+    }
+
+    private static Connection open() throws SQLException {
         Properties p = load();
 
         try {
