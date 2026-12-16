@@ -18,11 +18,11 @@ import java.util.Optional;
 public class UserRepository implements Repository<User, String> {
 
     private static final String COLUMNS =
-            "upi_id, name, pin_hash, balance, failed_attempts, locked, daily_spent, user_type";
+            "upi_id, name, pin_hash, balance, failed_attempts, locked, daily_spent, user_type, frozen, frozen_reason";
 
     @Override
     public void save(User user) throws SQLException {
-        String sql = "INSERT INTO users (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO users (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (Connection con = DBConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql)) {
             ps.setString(1, user.getUpiId());
@@ -33,6 +33,8 @@ public class UserRepository implements Repository<User, String> {
             ps.setBoolean(6, user.isLocked());
             ps.setDouble(7, user.getDailySpent());
             ps.setString(8, user.getUserType());
+            ps.setBoolean(9, user.isFrozen());
+            ps.setString(10, user.getFrozenReason());
             int rows = ps.executeUpdate();
             if (rows != 1) {
                 throw new SQLException("Insert affected " + rows + " rows for " + user.getUpiId());
@@ -69,7 +71,7 @@ public class UserRepository implements Repository<User, String> {
     @Override
     public boolean update(User user) throws SQLException {
         String sql = "UPDATE users SET name = ?, pin_hash = ?, balance = ?, failed_attempts = ?, "
-                + "locked = ?, daily_spent = ?, user_type = ? WHERE upi_id = ?";
+                + "locked = ?, daily_spent = ?, user_type = ?, frozen = ?, frozen_reason = ? WHERE upi_id = ?";
         try (Connection con = DBConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql)) {
             ps.setString(1, user.getName());
@@ -79,7 +81,9 @@ public class UserRepository implements Repository<User, String> {
             ps.setBoolean(5, user.isLocked());
             ps.setDouble(6, user.getDailySpent());
             ps.setString(7, user.getUserType());
-            ps.setString(8, user.getUpiId());
+            ps.setBoolean(8, user.isFrozen());
+            ps.setString(9, user.getFrozenReason());
+            ps.setString(10, user.getUpiId());
             return ps.executeUpdate() > 0;
         }
     }
@@ -105,10 +109,13 @@ public class UserRepository implements Repository<User, String> {
         double spent = rs.getDouble("daily_spent");
         String type = rs.getString("user_type");
 
-        if ("MERCHANT".equalsIgnoreCase(type)) {
-            return new MerchantUser(upi, name, pin, balance, failed, locked, spent);
+        User user = "MERCHANT".equalsIgnoreCase(type)
+                ? new MerchantUser(upi, name, pin, balance, failed, locked, spent)
+                : new RegularUser(upi, name, pin, balance, failed, locked, spent);
+        if (rs.getBoolean("frozen")) {
+            user.freeze(rs.getString("frozen_reason"));
         }
-        return new RegularUser(upi, name, pin, balance, failed, locked, spent);
+        return user;
     }
 
     // ------------------------------------------------------------------

@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 public class UserService {
 
     private static final int MAX_RECENT_LOGINS = 5;
+    private static final int MAX_REASON_LENGTH = 255;      // frozen_reason column size
 
     /** Comparator by balance (method reference style). */
     public static final Comparator<User> BY_BALANCE = Comparator.comparingDouble(User::getBalance);
@@ -137,6 +138,61 @@ public class UserService {
         } catch (IllegalStateException e) {
             user.setName(oldName);
             throw e;
+        }
+        return user;
+    }
+
+    // ---------------- Admin: freeze / unfreeze ----------------
+    /**
+     * Admin blocks an account: payments FROM it are refused (see Transaction.process).
+     * Memory is changed first and saved to MySQL; if the save fails, the old state comes back.
+     */
+    public synchronized User freezeAccount(String upiId, String reason) throws InvalidUPIException {
+        User user = findForAdmin(upiId);
+        boolean wasFrozen = user.isFrozen();
+        String oldReason = user.getFrozenReason();
+        String why = (reason == null || reason.isBlank()) ? "Suspected fraud" : reason.trim();
+        user.freeze(why.length() > MAX_REASON_LENGTH ? why.substring(0, MAX_REASON_LENGTH) : why);
+        try {
+            saveChanges(user);
+        } catch (IllegalStateException e) {
+            if (wasFrozen) {
+                user.freeze(oldReason);
+            } else {
+                user.unfreeze();
+            }
+            throw e;
+        }
+        return user;
+    }
+
+    /** Admin lifts the freeze. Payments from the account work again. */
+    public synchronized User unfreezeAccount(String upiId) throws InvalidUPIException {
+        User user = findForAdmin(upiId);
+        boolean wasFrozen = user.isFrozen();
+        String oldReason = user.getFrozenReason();
+        user.unfreeze();
+        try {
+            saveChanges(user);
+        } catch (IllegalStateException e) {
+            if (wasFrozen) {
+                user.freeze(oldReason);
+            }
+            throw e;
+        }
+        return user;
+    }
+
+    public List<User> getFrozenAccounts() {
+        return getAllUsers().stream()
+                .filter(User::isFrozen)
+                .collect(Collectors.toList());
+    }
+
+    private User findForAdmin(String upiId) throws InvalidUPIException {
+        User user = users.get(upiId);
+        if (user == null) {
+            throw new InvalidUPIException("No such user: " + upiId);
         }
         return user;
     }
