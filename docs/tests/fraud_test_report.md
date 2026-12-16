@@ -12,5 +12,11 @@
 | 8 | Empty report | FlaggedAccountsReport with 0 flags | empty report handled | empty report handled | PASS |
 | 9 | Database failure | db.properties missing | DB error handled (SQLException) | DB error handled (SQLException) | PASS |
 | 10 | Integrated: payment triggers fraud flag | payment txn 9001 of Rs 25000 (SUCCESS) | Payment txn 9001 flagged: Large amount | Payment txn 9001 flagged: Large amount | PASS |
+| 11 | Frozen account: payment refused | ravi freezes, then pays Rs 100 | AccountFrozenException, status=FAILED, balance=1000.0 | AccountFrozenException, status=FAILED, balance=1000.0 | PASS |
+| 12 | Unfreeze: payments work again | freeze, unfreeze, pay Rs 100 | SUCCESS, balance=900.0, frozen=false | SUCCESS, balance=900.0, frozen=false | PASS |
+| 13 | Frozen account can still receive money | sita pays frozen ravi Rs 50 | SUCCESS, ravi balance=1050.0 | SUCCESS, ravi balance=1050.0 | PASS |
+| 14 | Freeze an unknown account | freeze nobody@upi | InvalidUPIException: No such user: nobody@upi | InvalidUPIException: No such user: nobody@upi | PASS |
+| 15 | Review needs a note | FALSE_ALARM with a blank note | IllegalArgumentException: Please write a short note. | IllegalArgumentException: Please write a short note. | PASS |
+| 16 | Review status enum | fromDb('FALSE_ALARM'), fromDb('junk'), review PENDING | FALSE_ALARM,PENDING,rejected | FALSE_ALARM,PENDING,rejected | PASS |
 
-Passed 10 of 10.
+Passed 16 of 16.

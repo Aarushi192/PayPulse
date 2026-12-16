@@ -1,13 +1,20 @@
 package paypulse;
 
+import paypulse.exception.AccountFrozenException;
 import paypulse.exception.InvalidRuleException;
+import paypulse.exception.InvalidUPIException;
 import paypulse.model.FlaggedAccountsReport;
 import paypulse.model.FraudFlag;
 import paypulse.model.Transaction;
 import paypulse.model.P2PTransaction;
+import paypulse.model.RegularUser;
+import paypulse.model.ReviewStatus;
 import paypulse.model.TransactionStatus;
+import paypulse.model.User;
 import paypulse.repository.FraudFlagRepository;
+import paypulse.service.FlagReviewService;
 import paypulse.service.FraudService;
+import paypulse.service.UserService;
 import paypulse.exception.InvalidRuleException;
 
 import java.io.File;
@@ -108,6 +115,69 @@ public class FraudTestRunner {
                     FraudService fraud = new FraudService();
                     Transaction paid = txn(9001, "a@upi", 25000, now);
                     return "Payment txn " + paid.getId() + " flagged: " + reasons(fraud.check(paid));
+                });
+
+        // ---------- Freeze account and review flag (no database needed) ----------
+        run(11, "Frozen account: payment refused", "ravi freezes, then pays Rs 100",
+                "AccountFrozenException, status=FAILED, balance=1000.0", () -> {
+                    UserService svc = new UserService();                 // memory-only
+                    User ravi = new RegularUser("ravi@upi", "Ravi", "1234", 1000);
+                    User sita = new RegularUser("sita@upi", "Sita", "5678", 0);
+                    svc.register(ravi);
+                    svc.register(sita);
+                    svc.freezeAccount("ravi@upi", "Confirmed fraud");
+                    Transaction t = new P2PTransaction("ravi@upi", "sita@upi", 100);
+                    try { t.process(ravi, sita); return "payment went through"; }
+                    catch (AccountFrozenException e) {
+                        return "AccountFrozenException, status=" + t.getStatus() + ", balance=" + ravi.getBalance();
+                    }
+                });
+
+        run(12, "Unfreeze: payments work again", "freeze, unfreeze, pay Rs 100",
+                "SUCCESS, balance=900.0, frozen=false", () -> {
+                    UserService svc = new UserService();
+                    User ravi = new RegularUser("ravi@upi", "Ravi", "1234", 1000);
+                    User sita = new RegularUser("sita@upi", "Sita", "5678", 0);
+                    svc.register(ravi);
+                    svc.register(sita);
+                    svc.freezeAccount("ravi@upi", "test");
+                    svc.unfreezeAccount("ravi@upi");
+                    Transaction t = new P2PTransaction("ravi@upi", "sita@upi", 100);
+                    t.process(ravi, sita);
+                    return t.getStatus() + ", balance=" + ravi.getBalance() + ", frozen=" + ravi.isFrozen();
+                });
+
+        run(13, "Frozen account can still receive money", "sita pays frozen ravi Rs 50",
+                "SUCCESS, ravi balance=1050.0", () -> {
+                    UserService svc = new UserService();
+                    User ravi = new RegularUser("ravi@upi", "Ravi", "1234", 1000);
+                    User sita = new RegularUser("sita@upi", "Sita", "5678", 500);
+                    svc.register(ravi);
+                    svc.register(sita);
+                    svc.freezeAccount("ravi@upi", "test");
+                    Transaction t = new P2PTransaction("sita@upi", "ravi@upi", 50);
+                    t.process(sita, ravi);
+                    return t.getStatus() + ", ravi balance=" + ravi.getBalance();
+                });
+
+        run(14, "Freeze an unknown account", "freeze nobody@upi",
+                "InvalidUPIException: No such user: nobody@upi", () -> {
+                    try { new UserService().freezeAccount("nobody@upi", "x"); return "no error"; }
+                    catch (InvalidUPIException e) { return "InvalidUPIException: " + e.getMessage(); }
+                });
+
+        run(15, "Review needs a note", "FALSE_ALARM with a blank note",
+                "IllegalArgumentException: Please write a short note.", () -> {
+                    try { new FlagReviewService(new FraudFlagRepository()).review(1, ReviewStatus.FALSE_ALARM, "   "); return "no error"; }
+                    catch (IllegalArgumentException e) { return "IllegalArgumentException: " + e.getMessage(); }
+                });
+
+        run(16, "Review status enum", "fromDb('FALSE_ALARM'), fromDb('junk'), review PENDING",
+                "FALSE_ALARM,PENDING,rejected", () -> {
+                    String rejected;
+                    try { new FlagReviewService(new FraudFlagRepository()).review(1, ReviewStatus.PENDING, "note"); rejected = "accepted"; }
+                    catch (IllegalArgumentException e) { rejected = "rejected"; }
+                    return ReviewStatus.fromDb("FALSE_ALARM").name() + "," + ReviewStatus.fromDb("junk").name() + "," + rejected;
                 });
 
         print();
