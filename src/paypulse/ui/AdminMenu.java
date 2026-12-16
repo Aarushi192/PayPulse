@@ -1,13 +1,18 @@
 package paypulse.ui;
 
 import paypulse.exception.InvalidRuleException;
+import paypulse.exception.InvalidUPIException;
 import paypulse.exception.ReportExportException;
 import paypulse.model.FlaggedAccountsReport;
 import paypulse.model.FraudFlag;
 import paypulse.model.Report;
+import paypulse.model.ReviewStatus;
 import paypulse.model.TopSendersReport;
+import paypulse.model.User;
 import paypulse.repository.FraudFlagRepository;
+import paypulse.service.FlagReviewService;
 import paypulse.service.FraudService;
+import paypulse.service.UserService;
 import paypulse.util.FlagFilter;
 import paypulse.util.JaggedFlagTable;
 import paypulse.util.ReportGenerator;
@@ -15,6 +20,7 @@ import paypulse.util.ReportGenerator;
 import java.io.File;
 import java.io.IOException;
 import java.sql.SQLException;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -30,9 +36,18 @@ public class AdminMenu {
     private final Scanner sc;
     private final FraudFlagRepository repository = new FraudFlagRepository();
 
+    private final FlagReviewService reviews = new FlagReviewService(repository);
+    private final UserService users;                      // null = freezing is not available
+
     public AdminMenu(FraudService fraud, Scanner sc) {
+        this(fraud, sc, null);
+    }
+
+    /** With the shared UserService the admin can also freeze and unfreeze accounts. */
+    public AdminMenu(FraudService fraud, Scanner sc, UserService users) {
         this.fraud = fraud;
         this.sc = sc;
+        this.users = users;
     }
 
     public void run() {
@@ -51,7 +66,9 @@ public class AdminMenu {
                 System.out.println("10. Export reports to a file");
                 System.out.println("11. Save flags to the database");
                 System.out.println("12. Database report (GROUP BY)");
-                System.out.println("13. Back");
+                System.out.println("13. Review a flag (confirmed fraud / false alarm)");
+                System.out.println("14. Freeze / unfreeze an account");
+                System.out.println("15. Back");
                 switch (ask("Choose: ")) {
                     case "1" -> showFlags();
                     case "2" -> showFlaggedAccounts();
@@ -65,10 +82,12 @@ public class AdminMenu {
                     case "10" -> exportReports();
                     case "11" -> saveToDatabase();
                     case "12" -> databaseReport();
-                    case "13" -> {
+                    case "13" -> reviewFlag();
+                    case "14" -> freezeAccounts();
+                    case "15" -> {
                         return;
                     }
-                    default -> System.out.println("Please enter a number from 1 to 13.");
+                    default -> System.out.println("Please enter a number from 1 to 15.");
                 }
             }
         } catch (NoSuchElementException e) {
@@ -214,9 +233,106 @@ public class AdminMenu {
         }
     }
 
+    // ---------------- Review a flag ----------------
+    private void reviewFlag() {
+        try {
+            List<FraudFlag> flags = repository.findAll();
+            if (flags.isEmpty()) {
+                System.out.println("No flags in the database yet.");
+                return;
+            }
+            for (FraudFlag f : flags) {
+                String note = f.getReviewNote().isEmpty() ? "" : ": " + f.getReviewNote();
+                System.out.println(f + "   [" + f.getReviewStatus().getLabel() + note + "]");
+            }
+            int id = askNumber("Flag id to review (blank = cancel): ", -1);
+            if (id < 0) {
+                return;
+            }
+            System.out.println("1. Confirmed fraud");
+            System.out.println("2. False alarm");
+            String pick = ask("Decision: ");
+            ReviewStatus status = pick.equals("1") ? ReviewStatus.CONFIRMED_FRAUD
+                    : pick.equals("2") ? ReviewStatus.FALSE_ALARM : null;
+            String note = ask("Note: ");
+            reviews.review(id, status, note);                    // validates, then JDBC UPDATE
+            System.out.println("Review saved for flag #" + id + ": " + status.getLabel());
+            if (status == ReviewStatus.CONFIRMED_FRAUD) {
+                flags.stream().filter(f -> f.getId() == id).findFirst().ifPresent(this::offerFreeze);
+            }
+        } catch (IllegalArgumentException e) {                   // wrong input: not a crash
+            System.out.println("Not saved: " + e.getMessage());
+        } catch (SQLException e) {
+            System.out.println("Database problem: " + e.getMessage());
+        }
+    }
+
+    /** After a confirmed fraud the admin can freeze the sender straight away. */
+    private void offerFreeze(FraudFlag flag) {
+        if (users == null || flag.getSenderUpi() == null) {
+            return;
+        }
+        User sender = users.getUser(flag.getSenderUpi());
+        if (sender == null || sender.isFrozen()) {
+            return;
+        }
+        if (ask("Freeze account " + flag.getSenderUpi() + " now? (y/n): ").equalsIgnoreCase("y")) {
+            freeze(flag.getSenderUpi(), "Confirmed fraud (flag #" + flag.getId() + ")");
+        }
+    }
+
+    // ---------------- Freeze / unfreeze ----------------
+    private void freezeAccounts() {
+        if (users == null) {
+            System.out.println("Accounts are not connected to this menu.");
+            return;
+        }
+        List<User> all = users.getAllUsers();
+        all.sort(Comparator.comparing(User::getName, String.CASE_INSENSITIVE_ORDER));
+        Map<String, Integer> flagCounts;
+        try {
+            flagCounts = repository.flagCountPerSender();          // stored flags (MySQL)
+        } catch (SQLException e) {
+            flagCounts = fraud.getFraudCounts();                   // database not available: this session only
+        }
+        for (User u : all) {
+            String state = u.isFrozen() ? "FROZEN (" + u.getFrozenReason() + ")"
+                    : u.isLocked() ? "LOCKED (PIN)" : "ACTIVE";
+            System.out.println(" " + u.getUpiId() + "  " + u.getName() + "  " + state
+                    + "  flags=" + flagCounts.getOrDefault(u.getUpiId(), 0));
+        }
+        String upi = ask("UPI ID (blank = cancel): ");
+        if (upi.isEmpty()) {
+            return;
+        }
+        String action = ask("f = freeze, u = unfreeze: ");
+        if (action.equalsIgnoreCase("f")) {
+            freeze(upi, ask("Reason: "));
+        } else if (action.equalsIgnoreCase("u")) {
+            try {
+                users.unfreezeAccount(upi);
+                System.out.println(upi + " is active again.");
+            } catch (InvalidUPIException | IllegalStateException e) {
+                System.out.println("Not done: " + e.getMessage());
+            }
+        } else {
+            System.out.println("Cancelled.");
+        }
+    }
+
+    private void freeze(String upi, String reason) {
+        try {
+            users.freezeAccount(upi, reason);
+            System.out.println(upi + " is now frozen. Payments from it will be refused.");
+        } catch (InvalidUPIException | IllegalStateException e) {   // unknown UPI, or the database save failed
+            System.out.println("Not done: " + e.getMessage());
+        }
+    }
+
     private void databaseReport() {
         try {
             System.out.println("Flags per sender: " + repository.flagCountPerSender());
+            System.out.println("Flags per review status: " + repository.flagCountPerReviewStatus());
             for (Map.Entry<Integer, Integer> e : repository.flagCountPerRisk().entrySet()) {
                 System.out.println("Risk " + FraudFlag.riskLabel(e.getKey()) + ": " + e.getValue());
             }

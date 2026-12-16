@@ -74,7 +74,7 @@ public class Main {
                 switch (sc.nextLine().trim()) {
                     case "1" -> new AccountMenu(service, sc).run();
                     case "2" -> payments(service, sc);
-                    case "3" -> admin(sc);
+                    case "3" -> admin(service, sc);
                     case "4" -> {
                         System.out.println("Goodbye!");
                         resetThread.interrupt();
@@ -131,10 +131,10 @@ public class Main {
         }
     }
 
-    private static void admin(Scanner sc) {
+    private static void admin(UserService service, Scanner sc) {
         System.out.print("Admin password: ");
         if (sc.nextLine().trim().equals(ADMIN_PASSWORD)) {
-            new AdminMenu(FraudHub.SERVICE, sc).run();
+            new AdminMenu(FraudHub.SERVICE, sc, service).run();
         } else {
             System.out.println("Wrong password.");
         }
