@@ -17,6 +17,8 @@ public class FraudFlag implements Comparable<FraudFlag> {
     private final String reason;
     private final int riskScore;
     private final LocalDateTime flaggedAt;
+    private ReviewStatus reviewStatus = ReviewStatus.PENDING;   // admin's decision
+    private String reviewNote = "";
 
     /** New flag with sender UPI. */
     public FraudFlag(int transactionId, String senderUpi, String reason, int riskScore) {
@@ -68,6 +70,14 @@ public class FraudFlag implements Comparable<FraudFlag> {
     public String getReason() { return reason; }
     public int getRiskScore() { return riskScore; }
     public LocalDateTime getFlaggedAt() { return flaggedAt; }
+    public ReviewStatus getReviewStatus() { return reviewStatus; }
+    public String getReviewNote() { return reviewNote; }
+
+    /** Records the admin's decision on this object (the repository saves it to MySQL). */
+    public void markReviewed(ReviewStatus status, String note) {
+        this.reviewStatus = (status == null) ? ReviewStatus.PENDING : status;
+        this.reviewNote = (note == null) ? "" : note;
+    }
 
     @Override
     public int compareTo(FraudFlag other) {

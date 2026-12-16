@@ -1,6 +1,7 @@
 package paypulse.repository;
 
 import paypulse.model.FraudFlag;
+import paypulse.model.ReviewStatus;
 import paypulse.util.DBConnection;
 
 import java.sql.Connection;
@@ -20,7 +21,8 @@ import java.util.Optional;
 public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
 
     private static final String COLUMNS =
-            "f.id, f.transaction_id, t.sender_upi, f.reason, f.risk_score, f.flagged_at";
+            "f.id, f.transaction_id, t.sender_upi, f.reason, f.risk_score, f.flagged_at, "
+            + "f.review_status, f.review_note";
 
     // ---------------- CRUD ----------------
 
@@ -130,6 +132,59 @@ public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
         }
     }
 
+    // ---------------- Admin review ----------------
+
+    /**
+     * Saves the admin's decision for one flag (JDBC UPDATE).
+     * Returns false if no flag has this id.
+     */
+    public boolean review(int flagId, ReviewStatus status, String note) throws SQLException {
+        String sql = "UPDATE fraud_flags SET review_status = ?, review_note = ?, reviewed_at = ? WHERE id = ?";
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setString(1, status.name());                       // enum -> text
+            ps.setString(2, note);
+            ps.setTimestamp(3, Timestamp.valueOf(LocalDateTime.now()));
+            ps.setInt(4, flagId);
+            return ps.executeUpdate() > 0;
+        }
+    }
+
+    /** All flags that still wait for (or already have) a given decision. */
+    public List<FraudFlag> findByReviewStatus(ReviewStatus status) throws SQLException {
+        String sql = "SELECT " + COLUMNS +
+                " FROM fraud_flags f JOIN transactions t ON f.transaction_id = t.id " +
+                " WHERE f.review_status = ? ORDER BY f.risk_score DESC, f.id";
+        List<FraudFlag> list = new ArrayList<>();
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setString(1, status.name());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapRow(rs));
+                }
+            }
+        }
+        return list;
+    }
+
+    /** GROUP BY review status: how many flags are pending / confirmed / false alarms. */
+    public Map<ReviewStatus, Integer> flagCountPerReviewStatus() throws SQLException {
+        String sql = "SELECT review_status, COUNT(*) AS flag_count FROM fraud_flags GROUP BY review_status";
+        Map<ReviewStatus, Integer> result = new java.util.EnumMap<>(ReviewStatus.class);
+        for (ReviewStatus s : ReviewStatus.values()) {
+            result.put(s, 0);
+        }
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                result.put(ReviewStatus.fromDb(rs.getString("review_status")), rs.getInt("flag_count"));
+            }
+        }
+        return result;
+    }
+
     // ---------------- Report queries ----------------
 
     /** Startup check: how many flags are stored? Fails with SQLException if the table is missing. */
@@ -197,7 +252,7 @@ public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
     private FraudFlag mapRow(ResultSet rs) throws SQLException {
         Timestamp ts = rs.getTimestamp("flagged_at");
         LocalDateTime when = ts == null ? LocalDateTime.now() : ts.toLocalDateTime();
-        return new FraudFlag(
+        FraudFlag flag = new FraudFlag(
                 rs.getInt("id"),
                 rs.getInt("transaction_id"),
                 rs.getString("sender_upi"),
@@ -205,5 +260,7 @@ public class FraudFlagRepository implements Repository<FraudFlag, Integer> {
                 rs.getInt("risk_score"),
                 when
         );
+        flag.markReviewed(ReviewStatus.fromDb(rs.getString("review_status")), rs.getString("review_note"));
+        return flag;
     }
 }
