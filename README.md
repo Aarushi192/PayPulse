@@ -41,3 +41,8 @@ Database Configuration
 Database credentials are stored locally in db.properties.
 
 Never commit your actual database credentials to GitHub.
+## Admin: freeze account and review flag
+- Run `GuiLauncher` -> Admin and Fraud (password `admin123`) -> **Review Flags** and **Accounts**.
+- Console: run `Main` -> 3 (Admin) -> 13 (review a flag) or 14 (freeze / unfreeze).
+- Old databases get the new columns automatically; see `docs/FREEZE_REVIEW.md` and `sql/migration_freeze_review.sql`.
+- Tests: `FraudTestRunner` (16 cases) and `FreezeReviewTests` (needs MySQL + seed.sql).
