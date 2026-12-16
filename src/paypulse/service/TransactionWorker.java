@@ -1,5 +1,6 @@
 package paypulse.service;
 
+import paypulse.exception.AccountFrozenException;
 import paypulse.exception.DailyLimitExceededException;
 import paypulse.exception.InsufficientBalanceException;
 import paypulse.exception.InvalidAmountException;
@@ -40,7 +41,8 @@ public class TransactionWorker extends Thread {
         User receiver = service.getUser(t.getReceiverUpi());
         try {
             t.process(sender, receiver);
-        } catch (InsufficientBalanceException | DailyLimitExceededException | InvalidAmountException e) {
+        } catch (InsufficientBalanceException | DailyLimitExceededException | InvalidAmountException
+                 | AccountFrozenException e) {
 
         }
         finished.add(t);

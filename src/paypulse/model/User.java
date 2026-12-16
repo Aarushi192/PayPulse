@@ -21,6 +21,8 @@ public abstract class User implements Authenticatable, Comparable<User> {
     private double balance;
     private int failedAttempts;
     private boolean locked;
+    private volatile boolean frozen;          // set by the admin; blocks payments FROM this account
+    private volatile String frozenReason = "";
     private double dailySpent;
     private double savings;          // separate savings wallet: still the user's money, but it cannot be spent
     private final List<String> contacts = new ArrayList<>();   // saved contacts (UPI IDs)
@@ -75,6 +77,18 @@ public abstract class User implements Authenticatable, Comparable<User> {
     @Override
     public void lock() {
         this.locked = true;
+    }
+
+    // ---------------- Admin freeze (different from lock: lock = wrong PINs, freeze = admin decision) ----------------
+    /** Admin blocks this account. Payments sent from it are refused until unfreeze(). */
+    public void freeze(String reason) {
+        this.frozenReason = (reason == null) ? "" : reason.trim();
+        this.frozen = true;
+    }
+
+    public void unfreeze() {
+        this.frozen = false;
+        this.frozenReason = "";
     }
 
     // ---------------- Wallet (synchronized, safe for many threads) ----------------
@@ -173,6 +187,8 @@ public abstract class User implements Authenticatable, Comparable<User> {
     public synchronized double getBalance() { return balance; }
     public int getFailedAttempts() { return failedAttempts; }
     public boolean isLocked() { return locked; }
+    public boolean isFrozen() { return frozen; }
+    public String getFrozenReason() { return frozenReason; }
     public synchronized double getSavings() { return savings; }
     public synchronized double getDailySpent() { return dailySpent; }
 

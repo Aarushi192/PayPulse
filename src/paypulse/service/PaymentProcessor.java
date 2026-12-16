@@ -1,5 +1,6 @@
 package paypulse.service;
 
+import paypulse.exception.AccountFrozenException;
 import paypulse.exception.DailyLimitExceededException;
 import paypulse.exception.InsufficientBalanceException;
 import paypulse.exception.InvalidAmountException;
@@ -83,6 +84,8 @@ public class PaymentProcessor {
             message = "Payment failed: " + e.getMessage();
         } catch (InvalidAmountException e) {
             message = "Invalid amount: " + e.getMessage();
+        } catch (AccountFrozenException e) {
+            message = "Payment refused: " + e.getMessage();
         } catch (IllegalStateException e) {
             message = "Database problem: " + e.getMessage();
         } finally {

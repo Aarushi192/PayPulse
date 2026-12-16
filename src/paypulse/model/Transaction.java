@@ -1,4 +1,5 @@
 package paypulse.model;
+import paypulse.exception.AccountFrozenException;
 import paypulse.exception.DailyLimitExceededException;
 import paypulse.exception.InsufficientBalanceException;
 import paypulse.exception.InvalidAmountException;
@@ -87,6 +88,11 @@ public abstract class Transaction implements Processable {
         // (A pays B while B pays A) never hold two locks at once and cannot deadlock.
         synchronized (sender) {
             try {
+                if (sender.isFrozen()) {               // admin freeze: checked first, nothing is changed
+                    String why = sender.getFrozenReason().isEmpty() ? "" : " Reason: " + sender.getFrozenReason();
+                    throw new AccountFrozenException("Account " + sender.getMaskedUpi()
+                            + " is frozen by the admin." + why);
+                }
                 validate();
                 if (sender.getDailySpent() + totalDebit() > sender.getDailyLimit()) {
                     throw new DailyLimitExceededException(String.format(
@@ -95,7 +101,7 @@ public abstract class Transaction implements Processable {
                 }
                 sender.withdraw(totalDebit());      // sender pays amount + fee
             } catch (InvalidAmountException | InsufficientBalanceException
-                     | DailyLimitExceededException e) {      // multi-catch: same handling for all three
+                     | DailyLimitExceededException | AccountFrozenException e) {      // multi-catch: same handling for all three
                 status = TransactionStatus.FAILED;
                 throw e;
             }
