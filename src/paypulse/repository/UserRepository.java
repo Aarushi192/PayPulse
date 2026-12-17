@@ -4,6 +4,7 @@ import paypulse.model.MerchantUser;
 import paypulse.model.RegularUser;
 import paypulse.model.User;
 import paypulse.util.DBConnection;
+import paypulse.util.PinHasher;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -134,16 +135,19 @@ public class UserRepository implements Repository<User, String> {
         }
     }
 
-    /** SAFE: values are bound as parameters, so input can never change the SQL. */
+    /** SAFE: the UPI ID is bound as a parameter, and the PIN is checked in Java against the stored hash. */
     public Optional<User> loginSafe(String upiId, String pin) throws SQLException {
-        String sql = "SELECT " + COLUMNS + " FROM users WHERE upi_id = ? AND pin_hash = ?";
-        System.out.println("  SQL sent: " + sql + "   [parameters bound separately]");
+        String sql = "SELECT " + COLUMNS + " FROM users WHERE upi_id = ?";
+        System.out.println("  SQL sent: " + sql + "   [parameter bound separately, PIN checked against the hash]");
         try (Connection con = DBConnection.getConnection();
              PreparedStatement ps = con.prepareStatement(sql)) {
             ps.setString(1, upiId);
-            ps.setString(2, pin);
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+                if (rs.next()) {
+                    User u = mapRow(rs);
+                    return PinHasher.matches(pin, u.getPinHash()) ? Optional.of(u) : Optional.empty();
+                }
+                return Optional.empty();
             }
         }
     }

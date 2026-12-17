@@ -5,6 +5,7 @@ import paypulse.exception.InvalidUPIException;
 import paypulse.model.RegularUser;
 import paypulse.model.User;
 import paypulse.repository.UserRepository;
+import paypulse.util.PinHasher;
 import paypulse.util.ValidationUtil;
 
 import java.io.IOException;
@@ -54,7 +55,10 @@ public class UserService {
     }
 
     // ---------------- Startup ----------------
-    /** Loads every user from MySQL into memory. Returns how many were loaded. */
+    /**
+     * Loads every user from MySQL into memory. Returns how many were loaded.
+     * A PIN that is still stored as plain text (an old row) is hashed and saved here, once.
+     */
     public synchronized int loadFromDatabase() {
         if (repository == null) {
             return 0;
@@ -62,6 +66,10 @@ public class UserService {
         try {
             int count = 0;
             for (User u : repository.findAll()) {
+                if (PinHasher.isLegacy(u.getPinHash())) {
+                    u.setPinHash(PinHasher.hash(u.getPinHash()));      // plain -> salt:hash
+                    repository.update(u);
+                }
                 if (register(u)) {
                     count++;
                 }
@@ -82,14 +90,14 @@ public class UserService {
         return true;
     }
 
-    /** Validates raw input from a screen, then registers (and saves) a RegularUser. */
+    /** Validates raw input from a screen, then registers (and saves) a RegularUser with a hashed PIN. */
     public synchronized User registerNew(String upiId, String rawName, String rawPin)
             throws InvalidUPIException, InvalidPinException {
         ValidationUtil.AccountDetails d = ValidationUtil.validateAccount(upiId, rawName, rawPin);
         if (upiIds.contains(d.upiId())) {
             throw new InvalidUPIException("UPI ID already registered: " + d.upiId());
         }
-        User user = new RegularUser(d.upiId(), d.name(), d.pin());
+        User user = new RegularUser(d.upiId(), d.name(), PinHasher.hash(d.pin()));
         register(user);
         saveNewOrRollback(user);
         return user;
@@ -140,6 +148,45 @@ public class UserService {
             throw e;
         }
         return user;
+    }
+
+    /**
+     * Changes the PIN. The old PIN is checked through User.login, so wrong guesses count toward
+     * the 3-attempt lock (Change PIN cannot be used to guess a PIN without being locked out).
+     */
+    public synchronized void changePin(String upiId, String oldPin, String newPin, String confirmPin)
+            throws InvalidUPIException, InvalidPinException {
+        User user = users.get(upiId);
+        if (user == null) {
+            throw new InvalidUPIException("No such user: " + upiId);
+        }
+        // 1. Check the input first, so a typo does not use up a login attempt
+        String oldClean = ValidationUtil.parsePin(oldPin);
+        String newClean = ValidationUtil.parsePin(newPin);
+        if (!newClean.equals(ValidationUtil.parsePin(confirmPin))) {
+            throw new InvalidPinException("The two new PINs do not match.");
+        }
+        ValidationUtil.checkNotWeak(newClean);
+
+        // 2. Check the old PIN (a wrong one counts as a failed attempt; 3 in a row lock the account)
+        try {
+            user.login(oldClean);
+        } finally {
+            saveChanges(user);                    // saves the attempt counter or the lock either way
+        }
+        if (PinHasher.matches(newClean, user.getPinHash())) {
+            throw new InvalidPinException("The new PIN must be different from the current one.");
+        }
+
+        // 3. Change it; the old hash comes back if MySQL fails
+        String oldHash = user.getPinHash();
+        user.setPinHash(PinHasher.hash(newClean));
+        try {
+            saveChanges(user);
+        } catch (IllegalStateException e) {
+            user.setPinHash(oldHash);
+            throw e;
+        }
     }
 
     // ---------------- Admin: freeze / unfreeze ----------------

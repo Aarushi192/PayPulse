@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import paypulse.util.PinHasher;
 
 /**
  * Reads users from a CSV file with BufferedReader and FileReader.
@@ -91,10 +92,11 @@ public class CsvUserImporter {
         ValidationUtil.AccountDetails d = ValidationUtil.validateAccount(f[0].trim(), f[1], f[2]);
         double balance = parseBalance(f[3]);
 
+        String pinHash = PinHasher.hash(d.pin());
         String type = f.length == 5 ? f[4].trim().toUpperCase() : "REGULAR";
         return switch (type) {
-            case "REGULAR", "" -> new RegularUser(d.upiId(), d.name(), d.pin(), balance);
-            case "MERCHANT" -> new MerchantUser(d.upiId(), d.name(), d.pin(), balance);
+            case "REGULAR", "" -> new RegularUser(d.upiId(), d.name(), pinHash, balance);
+            case "MERCHANT" -> new MerchantUser(d.upiId(), d.name(), pinHash, balance);
             default -> throw new IllegalArgumentException("Unknown user type " + type);
         };
     }

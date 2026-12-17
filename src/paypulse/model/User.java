@@ -1,4 +1,5 @@
 package paypulse.model;
+import paypulse.util.PinHasher;
 
 import paypulse.exception.AccountLockedException;
 import paypulse.exception.InsufficientBalanceException;
@@ -16,13 +17,13 @@ public abstract class User implements Authenticatable, Comparable<User> {
     private static int totalUsers = 0;
 
     private String upiId;
-    private String name;
-    private String pinHash;          // plain PIN for now; hashing is an optional extra
+    private String name;         // plain PIN for now; hashing is an optional extra
     private double balance;
     private int failedAttempts;
     private boolean locked;
     private volatile boolean frozen;          // set by the admin; blocks payments FROM this account
     private volatile String frozenReason = "";
+    private volatile String pinHash;
     private double dailySpent;
     private double savings;          // separate savings wallet: still the user's money, but it cannot be spent
     private final List<String> contacts = new ArrayList<>();   // saved contacts (UPI IDs)
@@ -61,7 +62,7 @@ public abstract class User implements Authenticatable, Comparable<User> {
         if (locked) {
             throw new AccountLockedException("Account " + getMaskedUpi() + " is locked.");
         }
-        if (pinHash.equals(pin)) {
+        if (PinHasher.matches(pin, pinHash)) {
             failedAttempts = 0;
             return true;
         }
@@ -90,6 +91,8 @@ public abstract class User implements Authenticatable, Comparable<User> {
         this.frozen = false;
         this.frozenReason = "";
     }
+    /** Takes an already hashed value (use PinHasher.hash). Never pass a plain PIN here. */
+    public void setPinHash(String pinHash) { this.pinHash = pinHash; }
 
     // ---------------- Wallet (synchronized, safe for many threads) ----------------
     /** Person B calls this when crediting the receiver. */

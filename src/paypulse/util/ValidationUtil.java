@@ -26,6 +26,19 @@ public class ValidationUtil {
 
     /** Ordered rules: the first failing rule decides the error message. */
     private static final Map<String, Predicate<String>> UPI_RULES = new LinkedHashMap<>();
+    // ---------- Weak PIN rules (used by Change PIN) ----------
+    public static final Predicate<String> ALL_SAME_DIGITS = p -> p.chars().distinct().count() == 1;      // 0000, 1111
+    public static final Predicate<String> RUN_OF_DIGITS =
+            p -> "0123456789".contains(p) || "9876543210".contains(p);                                    // 1234, 4321
+    public static final Predicate<String> IS_WEAK_PIN = ALL_SAME_DIGITS.or(RUN_OF_DIGITS);
+
+    /** Throws if the PIN is easy to guess. Call it only after parsePin has checked the format. */
+    public static void checkNotWeak(String pin) throws InvalidPinException {
+        if (IS_WEAK_PIN.test(pin)) {
+            throw new InvalidPinException(
+                    "That PIN is too easy to guess (like 0000, 1111, 1234 or 4321). Choose another.");
+        }
+    }
 
     static {
         UPI_RULES.put("UPI ID cannot be empty.", NOT_BLANK);
